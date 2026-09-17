@@ -1,0 +1,138 @@
+/**
+ * Melting Pot — movement.
+ * Repositions the acting token toward/away from its target within a per-turn stride
+ * budget. Crucible's own "move" action is NOT invoked (MVP): movement is a physical
+ * token reposition constrained by the actor's stride-derived budget, executed through
+ * the v14 pathfinding move workflow which handles walls and animation.
+ */
+import * as compat from "./compat.js";
+import {tokenCenter, pointToCell, cellCenter, cellDistance, ringAround, sameCell, lerpPoint} from "./utils.js";
+import {debug} from "./logger.js";
+
+/**
+ * Move according to a move plan.
+ * @param {object} snap      perception snapshot for the acting actor
+ * @param {object} plan      {type:"move", target, profile, reason}
+ * @param {number} budgetFeet remaining repositioning budget this turn
+ * @returns {Promise<{moved: number, reason: string}>} moved feet (0 when no move happened)
+ */
+export async function moveTowards(snap, plan, budgetFeet) {
+  const selfDoc = snap.self;
+  const targetDoc = plan.target.tokenDocument;
+  const {size, distance} = compat.gridInfo();
+
+  if ( !compat.isSquareGrid() ) {
+    debug("movement: no square grid, skipping");
+    return {moved: 0, reason: "no-grid"};
+  }
+
+  const selfCenter = tokenCenter(selfDoc);
+  const targetCenter = tokenCenter(targetDoc);
+  const selfCell = pointToCell(selfCenter, size);
+  const targetCell = pointToCell(targetCenter, size);
+
+  // Already in the desired position?
+  const desiredRange = desiredRangeFeet(plan, targetDoc);
+  const currentDistance = plan.target.distanceFeet;
+  if ( plan.profile.prefersRanged && (currentDistance <= desiredRange * 1.1) ) {
+    return {moved: 0, reason: "in-standoff"};
+  }
+
+  const goalCell = plan.profile.prefersRanged
+    ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet)
+    : engageCell(selfCell, targetCell);
+
+  if ( !goalCell || sameCell(goalCell, selfCell) ) return {moved: 0, reason: "no-goal"};
+
+  // Clip the destination to the movement budget along the straight-line direction
+  let destination = cellCenter(goalCell, size);
+  const straight = Math.hypot(destination.x - selfCenter.x, destination.y - selfCenter.y);
+  const budgetPx = budgetFeet * (size / distance);
+  if ( straight > budgetPx ) {
+    const clipped = lerpPoint(selfCenter, destination, budgetPx / straight);
+    const clippedCell = nearestFreeCell(pointToCell(clipped, size));
+    if ( !clippedCell || sameCell(clippedCell, selfCell) ) return {moved: 0, reason: "budget"};
+    destination = cellCenter(clippedCell, size);
+  }
+
+  const oldCenter = {...selfCenter};
+  const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+  if ( !completed ) return {moved: 0, reason: "blocked"};
+
+  const newCenter = tokenCenter(selfDoc);
+  const moved = Math.round(pxToFeet(Math.hypot(newCenter.x - oldCenter.x, newCenter.y - oldCenter.y), size, distance));
+  debug("movement: moved", moved, "ft →", destination);
+  return {moved, reason: "moved"};
+}
+
+/** Preferred final distance from the target for this plan, in feet. */
+function desiredRangeFeet(plan, targetDoc) {
+  if ( !plan.profile.prefersRanged ) return 0;
+  // Stand off at a fraction of the longest equipped weapon range
+  let max = 30;
+  for ( const w of compat.equippedWeapons(plan.target.actor) ) {
+    const r = w?.system?.range?.maximum;
+    if ( Number.isFinite(r) ) max = Math.max(max, r);
+  }
+  return max * plan.profile.standoffPct;
+}
+
+/**
+ * Melee positioning: the nearest free cell within radius 2 of the target that is
+ * closer to the target than we are now.
+ */
+function engageCell(selfCell, targetCell) {
+  const candidates = ringAround(targetCell, 2)
+    .filter(c => cellDistance(c, targetCell) <= 2)
+    .filter(c => !isOccupied(c))
+    .map(c => ({cell: c, fromSelf: cellDistance(c, selfCell)}))
+    .sort((a, b) => a.fromSelf - b.fromSelf);
+  for ( const {cell} of candidates ) {
+    // Do not pick a cell that is not strictly closer to the target than we are now
+    if ( cellDistance(cell, targetCell) >= cellDistance(selfCell, targetCell) ) continue;
+    return cell;
+  }
+  return null;
+}
+
+/**
+ * Ranged positioning: a free cell roughly at the standoff distance from the target,
+ * sampled along the self→target line.
+ */
+function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budgetFeet) {
+  const selfCenter = cellCenter(selfCell, size);
+  const targetCenter = cellCenter(targetCell, size);
+  const feetToPx = size / distance;
+  const standoffPx = Math.min(standoffFeet, budgetFeet) * feetToPx;
+  const totalPx = Math.hypot(targetCenter.x - selfCenter.x, targetCenter.y - selfCenter.y);
+  const t = totalPx > 0 ? Math.min(standoffPx / totalPx, 1) : 0;
+  const point = lerpPoint(selfCenter, targetCenter, t);
+  return nearestFreeCell(pointToCell(point, size));
+}
+
+/**
+ * Find the nearest unoccupied cell to `cell`, preferring the side of `towardCell`
+ * (candidates on the far side of the target are rejected for engagement moves).
+ */
+function nearestFreeCell(cell) {
+  if ( !isOccupied(cell) ) return cell;
+  const candidates = ringAround(cell, 2)
+    .filter(c => !isOccupied(c))
+    .sort((a, b) => cellDistance(a, cell) - cellDistance(b, cell));
+  return candidates[0] ?? null;
+}
+
+/** Is a grid cell occupied by any token's center? */
+function isOccupied(cell) {
+  const size = compat.gridInfo().size;
+  for ( const placeable of canvas.tokens?.placeables ?? [] ) {
+    const doc = placeable.document ?? placeable;
+    const other = pointToCell(tokenCenter(doc), size);
+    if ( (other.col === cell.col) && (other.row === cell.row) ) return true;
+  }
+  return false;
+}
+
+function pxToFeet(px, size, distance) {
+  return (px / size) * distance;
+}

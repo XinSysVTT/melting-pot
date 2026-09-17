@@ -1,0 +1,54 @@
+{
+  "SETTINGS": {
+    "EnableName": "Enable Combat Automation",
+    "EnableHint": "Master switch. When enabled, opted-in combatants are played automatically by the GM client on their turn.",
+    "TurnDelayName": "Delay Between Actions (ms)",
+    "TurnDelayHint": "Pause between each action the AI takes during a turn, so the table can follow along.",
+    "TurnTimeoutName": "Turn Timeout (ms)",
+    "TurnTimeoutHint": "A single automated turn is aborted if it takes longer than this. Prevents stuck combats.",
+    "PauseOnErrorName": "Pause Game On Error",
+    "PauseOnErrorHint": "Automatically pause the game when an automated turn fails, so nothing runs away unattended.",
+    "AnnounceTurnsName": "Announce Automated Turns",
+    "AnnounceTurnsHint": "Whisper a short note to the GM when an automated turn starts and after it finishes.",
+    "DefaultArchetypeName": "Default Behavior Profile",
+    "DefaultArchetypeHint": "Fallback behavioral profile used when a combatant's profile cannot be inferred. Per-combatant overrides live on each actor.",
+    "ARCHETYPE": {
+      "auto": "Automatic (infer from equipment)",
+      "brute": "Brute — close and crush",
+      "skirmisher": "Skirmisher — strike and reposition",
+      "artillery": "Artillery — keep at range",
+      "guardian": "Guardian — protect and defend"
+    }
+  },
+  "PANEL": {
+    "Title": "Melting Pot — Combat Automation",
+    "MasterToggle": "Enable automation",
+    "MasterToggleHint": "No turns are automated while this is off, regardless of per-actor opt-ins.",
+    "CombatantsHeader": "Combatants in the active encounter",
+    "NoCombat": "No active encounter. Automation is configured per combatant below once combat starts; token opt-ins made here apply to the actor everywhere.",
+    "SceneTokensHeader": "Tokens on the active scene",
+    "Automate": "Automate",
+    "Profile": "Profile",
+    "Disposition": {
+      "hostile": "Hostile",
+      "friendly": "Friendly",
+      "neutral": "Neutral",
+      "secret": "Hidden"
+    },
+    "Refresh": "Refresh",
+    "OpenSettings": "Module Settings"
+  },
+  "NOTIFY": {
+    "NotCrucible": "Melting Pot requires the Crucible game system and does nothing in this world.",
+    "TurnStart": "Melting Pot is playing {name}'s turn…",
+    "TurnEnd": "{name} finished their automated turn ({actions} action(s), {feet} ft moved).",
+    "TurnTimeout": "Automated turn for {name} timed out and was aborted.",
+    "TurnError": "Automated turn for {name} failed: {message}",
+    "NoToken": "{name} has no token on the scene; skipping automated turn.",
+    "NoGrid": "Automated movement requires a square grid; movement skipped this turn.",
+    "ApNotSpent": "{action} on {name} did not spend Action Points — aborting the rest of the turn as a precaution."
+  },
+  "CONTEXT": {
+    "Configure": "Melting Pot: Configure Automation"
+  }
+}

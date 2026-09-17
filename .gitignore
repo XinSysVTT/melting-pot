@@ -1,0 +1,12 @@
+# Reference material kept in the working folder for development, not part of the module
+/crucible-master/
+/crucible-master.zip
+/FoundryVTT-Node-14.368/
+/5e-npc-combat-automation/
+/Crucible Source.txt
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
+.zcode/

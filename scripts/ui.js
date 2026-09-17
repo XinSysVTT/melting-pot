@@ -1,0 +1,143 @@
+/**
+ * Melting Pot — UI: control panel + scene controls button.
+ * The panel lists combatants (or scene tokens) and lets the GM opt each actor in
+ * or out and override its behavioral profile.
+ */
+import {MODULE_ID, getSetting, setSetting, SETTINGS} from "./settings.js";
+import * as compat from "./compat.js";
+import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride} from "./config.js";
+import {ARCHETYPES} from "./archetypes.js";
+import {log} from "./logger.js";
+
+const ApplicationV2 = () => foundry.applications.api.ApplicationV2;
+const HandlebarsMixin = () => foundry.applications.api.HandlebarsApplicationMixin;
+
+export function registerUIHooks() {
+  Hooks.on("getSceneControlButtons", (controls) => {
+    const tokenControls = controls.tokens;
+    if ( !tokenControls?.tools || tokenControls.tools["melting-pot"] ) return;
+    tokenControls.tools["melting-pot"] = {
+      name: "melting-pot",
+      title: "Melting Pot — Combat Automation",
+      icon: "fa-solid fa-robot",
+      order: Object.keys(tokenControls.tools).length,
+      button: true,
+      visible: game.user.isGM,
+      onChange: () => {
+        const existing = foundry.applications.instances.get("melting-pot-panel");
+        if ( existing ) existing.close();
+        else new MeltingPotPanel().render({force: true});
+      }
+    };
+  });
+}
+
+/* -------------------------------------------- */
+/*  Control panel                               */
+/* -------------------------------------------- */
+
+class MeltingPotPanel extends HandlebarsMixin(ApplicationV2) {
+
+  static DEFAULT_OPTIONS = {
+    id: "melting-pot-panel",
+    tag: "form",
+    window: {
+      title: "PANEL.Title",
+      contentClasses: ["melting-pot-panel"]
+    },
+    position: {width: 520},
+    form: {
+      handler: MeltingPotPanel.#onSubmit,
+      closeOnSubmit: false
+    },
+    actions: {
+      refresh: MeltingPotPanel.#onRefresh,
+      toggleMaster: MeltingPotPanel.#onToggleMaster
+    }
+  };
+
+  static PARTS = {
+    form: {template: "modules/melting-pot/templates/panel.hbs"}
+  };
+
+  /** @inheritDoc */
+  async _prepareContext(_options) {
+    const context = await super._prepareContext(_options);
+    context.enabled = getSetting(SETTINGS.ENABLE);
+    context.debug = getSetting(SETTINGS.DEBUG);
+    context.archetypes = Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label}));
+    context.combatActive = !!game.combat?.started;
+    context.entries = buildEntries();
+    return context;
+  }
+
+  static async #onSubmit(_event, _form, formData) {
+    const data = formData.object;
+    const actorIds = new Set();
+    for ( const key of Object.keys(data) ) {
+      const match = /^(?:auto|arch)_(.+)$/.exec(key);
+      if ( match ) actorIds.add(match[1]);
+    }
+    for ( const actorId of actorIds ) {
+      const actor = game.actors.get(actorId);
+      if ( !actor ) continue;
+      await setOptIn(actor, data[`auto_${actorId}`] === "on" || data[`auto_${actorId}`] === true);
+      await setArchetypeOverride(actor, data[`arch_${actorId}`] ?? "auto");
+    }
+    await setSetting(SETTINGS.ENABLE, data.enabled === "on" || data.enabled === true);
+    await setSetting(SETTINGS.DEBUG, data.debug === "on" || data.debug === true);
+    log("configuration saved");
+    this.render({force: true});
+  }
+
+  static async #onRefresh() {
+    this.render({force: true});
+  }
+
+  static async #onToggleMaster(event) {
+    const next = !getSetting(SETTINGS.ENABLE);
+    await setSetting(SETTINGS.ENABLE, next);
+    log("master switch →", next);
+    this.render({force: true});
+  }
+}
+
+/* -------------------------------------------- */
+/*  Entry list                                  */
+/* -------------------------------------------- */
+
+function buildEntries() {
+  const seen = new Set();
+  const entries = [];
+
+  const pushActor = (actor) => {
+    if ( !actor || seen.has(actor.id) ) return;
+    seen.add(actor.id);
+    const D = CONST.TOKEN_DISPOSITIONS;
+    const disposition = actor.getDisposition?.() ?? actor.prototypeToken?.disposition ?? D.NEUTRAL;
+    const key = (disposition === D.HOSTILE) ? "hostile"
+      : (disposition === D.FRIENDLY) ? "friendly"
+      : (disposition === D.SECRET) ? "secret" : "neutral";
+    entries.push({
+      actorId: actor.id,
+      actor,
+      name: actor.name,
+      img: actor.img ?? CONST.DEFAULT_TOKEN,
+      dispositionKey: key,
+      dispositionLabel: `PANEL.Disposition.${key}`,
+      optedIn: isOptedIn(actor),
+      archetype: archetypeOverride(actor)
+    });
+  };
+
+  const combat = game.combat;
+  if ( combat?.started ) {
+    for ( const combatant of combat.combatants ) pushActor(combatant.actor);
+  } else {
+    for ( const placeable of canvas.tokens?.placeables ?? [] ) {
+      pushActor(placeable.document?.actor ?? placeable.actor);
+      if ( entries.length >= 30 ) break; // keep the panel manageable
+    }
+  }
+  return entries;
+}

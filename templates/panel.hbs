@@ -1,0 +1,43 @@
+<div class="mp-toolbar">
+  <label class="mp-master">
+    <input type="checkbox" name="enabled" {{checked enabled}} data-action="toggleMaster">
+    {{localize "PANEL.MasterToggle"}}
+  </label>
+  <label>
+    <input type="checkbox" name="debug" {{checked debug}}>
+    Debug logging
+  </label>
+  <button type="button" data-action="refresh">{{localize "PANEL.Refresh"}}</button>
+</div>
+
+<div class="mp-section">
+  {{#if combatActive}}
+    {{localize "PANEL.CombatantsHeader"}}
+  {{else}}
+    {{localize "PANEL.SceneTokensHeader"}}
+  {{/if}}
+</div>
+
+{{#if entries.length}}
+  {{#each entries as |entry|}}
+    <div class="mp-combatant" data-actor-id="{{entry.actorId}}">
+      <img src="{{entry.img}}" alt="{{entry.name}}">
+      <div class="mp-name" title="{{entry.name}}">
+        {{entry.name}}
+        <span class="mp-disposition {{entry.dispositionKey}}">{{localize entry.dispositionLabel}}</span>
+      </div>
+      <select name="arch_{{entry.actorId}}">
+        <option value="auto" {{#if (eq entry.archetype "auto")}}selected{{/if}}>{{localize "SETTINGS.ARCHETYPE.auto"}}</option>
+        {{#each ../archetypes as |arch|}}
+          <option value="{{arch.id}}" {{#if (eq entry.archetype arch.id)}}selected{{/if}}>{{localize arch.label}}</option>
+        {{/each}}
+      </select>
+      <label class="mp-automate">
+        <input type="checkbox" name="auto_{{entry.actorId}}" {{checked entry.optedIn}}>
+        {{localize "PANEL.Automate"}}
+      </label>
+    </div>
+  {{/each}}
+{{else}}
+  <div class="mp-empty">{{localize "PANEL.NoCombat"}}</div>
+{{/if}}

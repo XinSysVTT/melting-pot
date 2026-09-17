@@ -1,0 +1,82 @@
+/**
+ * Melting Pot — behavioral profiles ("archetypes").
+ *
+ * A profile is a bundle of weights consumed by the decision engine. This is the
+ * heuristic "personality" of an automated combatant. MVP ships four profiles plus
+ * automatic inference from equipment.
+ */
+import * as compat from "./compat.js";
+import {archetypeOverride} from "./config.js";
+import {getSetting, SETTINGS} from "./settings.js";
+import {debug} from "./logger.js";
+
+export const ARCHETYPES = {
+  brute: {
+    id: "brute",
+    label: "SETTINGS.ARCHETYPE.brute",
+    prefersRanged: false,
+    standoffPct: 0,        // stay in engagement
+    finishWeight: 40,      // bonus for finishing wounded enemies
+    distanceWeight: 3,     // penalty per foot of distance to target
+    defendBias: 0.3        // willingness to end the turn defending
+  },
+  skirmisher: {
+    id: "skirmisher",
+    label: "SETTINGS.ARCHETYPE.skirmisher",
+    prefersRanged: false,
+    standoffPct: 0,
+    finishWeight: 60,
+    distanceWeight: 2,
+    defendBias: 0.4
+  },
+  artillery: {
+    id: "artillery",
+    label: "SETTINGS.ARCHETYPE.artillery",
+    prefersRanged: true,
+    standoffPct: 0.7,      // hold at ~70% of weapon range
+    finishWeight: 20,
+    distanceWeight: 2,
+    defendBias: 0.3
+  },
+  guardian: {
+    id: "guardian",
+    label: "SETTINGS.ARCHETYPE.guardian",
+    prefersRanged: false,
+    standoffPct: 0,
+    finishWeight: 10,
+    distanceWeight: 4,
+    defendBias: 0.7
+  }
+};
+
+/**
+ * Resolve the profile for an actor: explicit override flag → world default → inference.
+ * @param {CrucibleActor} actor
+ * @returns {object} a profile from ARCHETYPES (always resolves to a concrete one)
+ */
+export function resolveArchetype(actor) {
+  const override = archetypeOverride(actor);
+  const chosen = (override !== "auto") ? override : inferArchetype(actor);
+  const profile = ARCHETYPES[chosen] ?? ARCHETYPES[worldDefault()];
+  debug("profile", actor.name, "→", profile.id, `(override=${override})`);
+  return profile;
+}
+
+function worldDefault() {
+  const d = getSetting(SETTINGS.DEFAULT_ARCHETYPE);
+  if ( d && d !== "auto" ) return d;
+  return "brute";
+}
+
+/**
+ * Infer a profile from the actor's equipment: any equipped ranged weapon → artillery,
+ * otherwise brute. Deliberately simple; richer inference (taxonomy/archetype scanning)
+ * is post-MVP.
+ */
+export function inferArchetype(actor) {
+  const ranged = compat.equippedWeapons(actor).some(w => {
+    const max = w?.system?.range?.maximum;
+    return Number.isFinite(max) && (max >= 15);
+  });
+  return ranged ? "artillery" : "brute";
+}

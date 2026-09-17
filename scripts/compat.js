@@ -1,0 +1,258 @@
+/**
+ * Melting Pot — Crucible compatibility layer.
+ *
+ * Every call into the Crucible system API goes through this module so that
+ * pre-1.0 API churn (Crucible is 0.10.x) can be repaired in one file.
+ *
+ * Verified against Crucible 0.10.2 and Foundry VTT 14.368:
+ *  - CrucibleActor document exposes .actions, .resources, .defenses, .abilities
+ *    (documents/actor.mjs:45-126) and .getDispositionTowards(other).
+ *  - Prepared CrucibleActions expose usage.isAttack / isMelee / isRanged / hasDice
+ *    and cost.action resolved from the equipped weapon.
+ *  - CrucibleAction#clone shares `usage` by reference, so setting
+ *    action.usage.forcedTargets before actor.useAction() propagates (models/action.mjs:1179).
+ *  - actor.useAction(actionId, {dialog: false, token}) runs without any dialog
+ *    (documents/actor.mjs:825, models/action.mjs:1368).
+ *  - v14 TokenDocument#move(destinationOrWaypoints) pathfinds and animates.
+ */
+
+const HOSTILE = () => CONST.TOKEN_DISPOSITIONS.HOSTILE;
+const FRIENDLY = () => CONST.TOKEN_DISPOSITIONS.FRIENDLY;
+
+export function isCrucible() {
+  return game.system?.id === "crucible";
+}
+
+/* -------------------------------------------- */
+/*  Actor state                                 */
+/* -------------------------------------------- */
+
+export function actorType(actor) {
+  return actor?.type ?? null;
+}
+
+export function isDead(actor) {
+  return (actor?.isDead ?? actor?.system?.isDead) === true;
+}
+
+export function isIncapacitated(actor) {
+  return (actor?.isIncapacitated ?? actor?.system?.isIncapacitated) === true;
+}
+
+/**
+ * Fraction of physical health remaining, in [0, 1].
+ * Reserve-resource actors (Important adversaries, heroes) use wounds as their real health pool.
+ */
+export function healthFraction(actor) {
+  const res = actor?.resources ?? actor?.system?.resources;
+  if ( !res ) return 1;
+  if ( res.health?.max > 0 ) return res.health.value / res.health.max;
+  if ( res.wounds?.max > 0 ) return 1 - (res.wounds.value / res.wounds.max);
+  return 1;
+}
+
+export function actionPoints(actor) {
+  const res = actor?.resources ?? actor?.system?.resources;
+  return {value: res?.action?.value ?? 0, max: res?.action?.max ?? 0};
+}
+
+export function defenseTotal(actor, type) {
+  return actor?.defenses?.[type]?.total ?? null;
+}
+
+/* -------------------------------------------- */
+/*  Tokens, dispositions, distances             */
+/* -------------------------------------------- */
+
+/** The primary Token (placeable) for this Actor on the viewed scene, or null. */
+export function getToken(actor) {
+  return actor?.getActiveTokens?.(true, true)?.[0] ?? null;
+}
+
+export function getTokenDocument(actor) {
+  return getToken(actor)?.document ?? null;
+}
+
+/**
+ * Allegiance of `actor` toward `other`, derived from token dispositions — the same
+ * logic the system itself uses (CrucibleActor.getDispositionTowards).
+ * Returns CONST.TOKEN_DISPOSITIONS.HOSTILE / FRIENDLY / NEUTRAL.
+ */
+export function dispositionTowards(actor, other) {
+  if ( actor?.getDispositionTowards ) return actor.getDispositionTowards(other);
+  // Fallback: replicate the disposition-group rules
+  const D = CONST.TOKEN_DISPOSITIONS;
+  const own = actor?.getDisposition?.() ?? actor?.prototypeToken?.disposition ?? D.NEUTRAL;
+  const theirs = other?.getDisposition?.() ?? other?.prototypeToken?.disposition ?? D.NEUTRAL;
+  if ( own === D.HOSTILE ) return (theirs === D.HOSTILE) ? D.FRIENDLY : D.HOSTILE;
+  return (theirs === D.HOSTILE) ? D.HOSTILE : D.FRIENDLY;
+}
+
+export function isHostileTowards(actor, other) {
+  return dispositionTowards(actor, other) === HOSTILE();
+}
+
+/**
+ * Distance in scene units (feet) between two TokenDocuments.
+ */
+export function distanceFeet(tokenA, tokenB) {
+  if ( !tokenA || !tokenB ) return Infinity;
+  try {
+    if ( typeof tokenA.getDistance === "function" ) return tokenA.getDistance(tokenB);
+  } catch (err) { /* fall through to manual measurement */ }
+  const a = tokenA.center ?? tokenA.object?.center;
+  const b = tokenB.center ?? tokenB.object?.center;
+  const px = Math.hypot(a.x - b.x, a.y - b.y);
+  const grid = canvas?.grid;
+  if ( grid?.measureDistance ) return grid.measureDistance(a, b);
+  const size = canvas?.dimensions?.size ?? 100;
+  const distance = canvas?.dimensions?.distance ?? 5;
+  return (px / size) * distance;
+}
+
+/**
+ * Best-effort wall/obstacle test between two pixel points. Returns true (blocked),
+ * false (clear), or null when collision testing is unavailable.
+ */
+export function wallBlocked(pointA, pointB) {
+  const backends = CONFIG.Canvas?.polygonBackends;
+  const backend = backends?.sight ?? backends?.move;
+  if ( !backend?.testCollision ) return null;
+  try {
+    return backend.testCollision(pointA, pointB, {mode: "all"}) === true;
+  } catch (err) {
+    return null;
+  }
+}
+
+/* -------------------------------------------- */
+/*  Actions                                     */
+/* -------------------------------------------- */
+
+/** The prepared action registry: {actionId: CrucibleAction}. */
+export function actions(actor) {
+  return actor?.actions ?? {};
+}
+
+export function actionCost(action) {
+  return {
+    action: action?.cost?.action ?? 0,
+    focus: action?.cost?.focus ?? 0,
+    heroism: action?.cost?.heroism ?? 0
+  };
+}
+
+export function isAffordable(action, actor) {
+  const cost = actionCost(action);
+  const res = actor?.resources ?? actor?.system?.resources;
+  if ( cost.action > (res?.action?.value ?? 0) ) return false;
+  if ( cost.focus > (res?.focus?.value ?? 0) ) return false;
+  if ( cost.heroism > (res?.heroism?.value ?? 0) ) return false;
+  return true;
+}
+
+export function isAttackAction(action) {
+  return action?.usage?.isAttack === true;
+}
+
+/**
+ * Effective maximum attack range in feet, or null when unknown.
+ * Ranged actions carry a numeric range.maximum once the weapon choice is prepared.
+ */
+export function attackRangeFeet(action, actor) {
+  const range = action?.range;
+  if ( Number.isFinite(range?.maximum) ) return range.maximum;
+  // Weapon-configured actions (strike) may resolve range through usage; consult equipped weapons as fallback
+  if ( action?.usage?.isRanged ) {
+    for ( const w of equippedWeapons(actor) ) {
+      const max = w?.system?.range?.maximum;
+      if ( Number.isFinite(max) ) return max;
+    }
+  }
+  return null;
+}
+
+export function equippedWeapons(actor) {
+  const weapons = actor?.itemTypes?.weapon ?? [];
+  return weapons.filter(w => w?.system?.equipped && !w?.system?.dropped);
+}
+
+/**
+ * Execute an action without any dialog, forcing the given target actors.
+ * forcedTargets is read by CrucibleAction.acquireTargets and is the mechanism the
+ * system itself uses for programmatic targeting (hazard dialogs, AI actors).
+ */
+export async function useAction(actor, actionId, {tokenDocument = null, forcedTargets = []} = {}) {
+  const action = actor?.actions?.[actionId];
+  if ( !action ) throw new Error(`Action "${actionId}" does not exist on actor "${actor?.name}"`);
+  const previous = action.usage?.forcedTargets;
+  if ( action.usage ) action.usage.forcedTargets = forcedTargets;
+  try {
+    return await actor.useAction(actionId, {dialog: false, token: tokenDocument});
+  } finally {
+    if ( action.usage ) action.usage.forcedTargets = previous;
+  }
+}
+
+/* -------------------------------------------- */
+/*  Movement                                    */
+/* -------------------------------------------- */
+
+export function isSquareGrid() {
+  return canvas?.grid?.type === CONST.GRID_TYPES.SQUARE;
+}
+
+/** {size: px per cell, distance: feet per cell} */
+export function gridInfo() {
+  return {
+    size: canvas?.dimensions?.size ?? 100,
+    distance: canvas?.dimensions?.distance ?? 5
+  };
+}
+
+export function gridBounds() {
+  const dim = canvas?.dimensions;
+  if ( !dim ) return null;
+  return {minX: 0, minY: 0, maxX: dim.width, maxY: dim.height};
+}
+
+/**
+ * Move a token to a pixel destination using the v14 pathfinding move workflow,
+ * falling back to a direct document update.
+ */
+export async function moveTokenTo(tokenDocument, x, y) {
+  if ( typeof tokenDocument.move === "function" ) {
+    try {
+      const results = await tokenDocument.move({x, y});
+      return results?.completed !== false;
+    } catch (err) {
+      console.warn("[melting-pot] TokenDocument#move failed, falling back to update:", err);
+    }
+  }
+  await tokenDocument.update({x, y});
+  return true;
+}
+
+/* -------------------------------------------- */
+/*  Misc                                        */
+/* -------------------------------------------- */
+
+/**
+ * Feet this actor may reposition per turn: 6 strides (the system's own planning
+ * assumption) at the actor's stride length.
+ */
+export function turnMovementFeet(actor) {
+  const stride = actor?.system?.movement?.stride;
+  if ( !Number.isFinite(stride) ) return 30;
+  return stride * 6;
+}
+
+export function whisperGM(content) {
+  const gmIds = game.users.filter(u => u.isGM).map(u => u.id);
+  if ( !gmIds.length ) return;
+  ChatMessage.create({
+    content,
+    whisper: gmIds,
+    speaker: {alias: "Melting Pot"}
+  });
+}

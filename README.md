@@ -1,0 +1,75 @@
+# Melting Pot — Crucible Combat Automation
+
+A heuristic combat AI for the [Crucible](https://foundryvtt.com/packages/crucible) game system on Foundry Virtual Tabletop (v14).
+
+The GM can opt in **any** combatant — hostile, neutral, or friendly, NPC or PC — and the module plays that combatant's turns from the GM client: positioning, target selection, attacks, and Action Point management.
+
+> **Status: MVP (0.1.x).** Core turns are implemented (move + attack + defend). Reactions, spells/talents, morale, and combat dialogue are planned — see the roadmap below.
+
+## Requirements
+
+| | |
+|---|---|
+| Foundry VTT | 14.366+ (verified on 14.368) |
+| Game system | Crucible 0.10.2+ |
+
+## Install (development)
+
+The module is developed against a local Foundry data folder. Link the repo into the world's module directory (Windows junction, no admin required):
+
+```bat
+mklink /J "D:\TTRPG\FoundryVTT\V14 dev\Data_Ember_Campaign\Data\modules\melting-pot" "D:\Coding\Reps\melting-pot"
+```
+
+Then enable **Melting Pot** in the world. No build step — edit and refresh Foundry.
+
+## Usage
+
+1. Open the token controls and click the **robot button** (GM only) to open the Melting Pot panel.
+2. Toggle the master switch on. No turns are automated while it is off.
+3. Check **Automate** on any combatant you want the AI to play. Optionally pick a behavior profile (Automatic, Brute, Skirmisher, Artillery, Guardian).
+4. Start combat. Opted-in combatants act on their own turn.
+
+Safety rails:
+
+- Automation runs only on the GM client and never for a combatant an active player controls.
+- Every turn is wrapped in a hard timeout, duplicate-trigger locks, and an "action did not spend AP → abort turn" guard.
+- On error the game can auto-pause (enabled by default).
+- The master switch is world-scoped and defaults to **off**.
+
+## How it works
+
+```
+combat hooks ──► engine (serialized boundary chain, locks, timeout)
+                  │
+                  ▼
+             perception ──► decision ──► executor / movement
+             (enemies via the system's own disposition rules,
+              actions scored from CrucibleAction cost/range/usage)
+```
+
+- **Eligibility**: per-actor flag `flags.melting-pot.auto`.
+- **Allegiance**: `CrucibleActor.getDispositionTowards` — the same disposition-based rules the system uses.
+- **Actions**: the actor's prepared `CrucibleAction` registry (`actor.actions`), filtered by `usage.isAttack`, affordability against `actor.resources.action/focus/heroism`.
+- **Execution**: `actor.useAction(actionId, {dialog: false})` with targets injected via `action.usage.forcedTargets` — the system's own programmatic-targeting mechanism.
+- **Movement**: physical reposition via v14 `TokenDocument#move` (pathfinding), budgeted at 6 strides × actor stride length per turn. Crucible's own `move` action is *not* invoked in the MVP — revisit once its no-dialog behavior is well understood.
+- **Profiles**: Brute (close and crush), Skirmisher (finish and reposition), Artillery (keep at range), Guardian (defend-heavy). Inference is currently equipment-based; per-actor override lives on the actor.
+
+All Crucible API calls are isolated in [`scripts/compat.js`](scripts/compat.js) because Crucible is pre-1.0 and its APIs will move.
+
+## Roadmap
+
+- Reactions (`reactiveStrike`) and the `delay` action
+- Talent/spell usage for opted-in actors
+- Morale, retreat, and multi-round memory (damage ledger, last-known positions)
+- Snapshot/undo of an automated turn block
+- Group actors and summons
+- Richer archetype inference (taxonomy, archetype item, threat rank)
+
+## Repository layout
+
+Reference material kept locally for development is git-ignored: `crucible-master/` (system source), `FoundryVTT-Node-14.368/` (Foundry build), `5e-npc-combat-automation/` (architecture reference only).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

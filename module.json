@@ -1,0 +1,45 @@
+{
+  "id": "melting-pot",
+  "title": "Melting Pot — Crucible Combat Automation",
+  "description": "A heuristic combat AI for the Crucible system: the GM can opt in any combatant (friendlies and enemies alike) and the module plays their turns — movement, target selection, attacks, and Action Point management — from the GM client.",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "14.366",
+    "verified": "14.368",
+    "maximum": "14"
+  },
+  "authors": [
+    {
+      "name": "Melting Pot Project"
+    }
+  ],
+  "esmodules": [
+    "scripts/main.js"
+  ],
+  "styles": [
+    "styles/melting-pot.css"
+  ],
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    }
+  ],
+  "relationships": {
+    "systems": [
+      {
+        "id": "crucible",
+        "type": "system",
+        "compatibility": {
+          "minimum": "0.10.2",
+          "verified": "0.10.2"
+        }
+      }
+    ]
+  },
+  "socket": false,
+  "readme": "README.md",
+  "license": "LICENSE",
+  "flags": {}
+}

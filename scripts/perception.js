@@ -1,0 +1,59 @@
+/**
+ * Melting Pot — battlefield perception.
+ * Builds a snapshot of the combat situation for one acting actor: who is on the field,
+ * who is an enemy/ally (via the system's own disposition rules), and basic state.
+ */
+import * as compat from "./compat.js";
+import {tokenCenter, pointToCell} from "./utils.js";
+
+/**
+ * @typedef {object} PerceivedCombatant
+ * @property {CrucibleActor} actor
+ * @property {TokenDocument} tokenDocument
+ * @property {number} disposition   TOKEN_DISPOSITIONS relationship toward the acting actor
+ * @property {number} distanceFeet  From the acting token
+ * @property {number} healthPct     0..1
+ * @property {boolean} incapacitated
+ * @property {{col: number, row: number}} cell
+ */
+
+/**
+ * Snapshot the battlefield from the perspective of the acting actor.
+ * @param {CrucibleActor} actor
+ * @returns {object|null} null when the actor has no token on the scene
+ */
+export function snapshot(actor) {
+  const token = compat.getToken(actor);
+  const tokenDocument = token?.document ?? null;
+  if ( !tokenDocument ) return null;
+
+  const size = compat.gridInfo().size;
+  const selfCell = pointToCell(tokenCenter(tokenDocument), size);
+  const D = CONST.TOKEN_DISPOSITIONS;
+
+  /** @type {PerceivedCombatant[]} */
+  const enemies = [];
+  /** @type {PerceivedCombatant[]} */
+  const allies = [];
+
+  for ( const placeable of canvas.tokens?.placeables ?? [] ) {
+    const doc = placeable.document ?? placeable;
+    const other = doc.actor;
+    if ( !other || (other === actor) ) continue;
+    const disposition = compat.dispositionTowards(actor, other);
+    if ( disposition === D.SECRET ) continue;
+    const entry = {
+      actor: other,
+      tokenDocument: doc,
+      disposition,
+      distanceFeet: compat.distanceFeet(tokenDocument, doc),
+      healthPct: compat.healthFraction(other),
+      incapacitated: compat.isIncapacitated(other) || compat.isDead(other),
+      cell: pointToCell(tokenCenter(doc), size)
+    };
+    if ( disposition === D.HOSTILE ) enemies.push(entry);
+    else if ( disposition === D.FRIENDLY ) allies.push(entry);
+  }
+
+  return {self: tokenDocument, selfToken: token, selfCell, enemies, allies};
+}

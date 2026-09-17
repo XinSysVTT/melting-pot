@@ -1,0 +1,97 @@
+/**
+ * Melting Pot — module settings.
+ * World-scoped booleans control what the GM client automates; everything here is GM-facing.
+ */
+export const MODULE_ID = "melting-pot";
+
+export const SETTINGS = {
+  ENABLE: "enable",
+  TURN_DELAY: "turnDelay",
+  TURN_TIMEOUT: "turnTimeout",
+  PAUSE_ON_ERROR: "pauseOnError",
+  ANNOUNCE: "announceTurns",
+  DEFAULT_ARCHETYPE: "defaultArchetype",
+  DEBUG: "debug"
+};
+
+export function registerSettings() {
+  game.settings.register(MODULE_ID, SETTINGS.ENABLE, {
+    name: "SETTINGS.EnableName",
+    hint: "SETTINGS.EnableHint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.TURN_DELAY, {
+    name: "SETTINGS.TurnDelayName",
+    hint: "SETTINGS.TurnDelayHint",
+    scope: "world",
+    config: true,
+    type: Number,
+    default: 400,
+    range: {min: 0, max: 3000, step: 50}
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.TURN_TIMEOUT, {
+    name: "SETTINGS.TurnTimeoutName",
+    hint: "SETTINGS.TurnTimeoutHint",
+    scope: "world",
+    config: true,
+    type: Number,
+    default: 30000,
+    range: {min: 5000, max: 120000, step: 1000}
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.PAUSE_ON_ERROR, {
+    name: "SETTINGS.PauseOnErrorName",
+    hint: "SETTINGS.PauseOnErrorHint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.ANNOUNCE, {
+    name: "SETTINGS.AnnounceTurnsName",
+    hint: "SETTINGS.AnnounceTurnsHint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.DEBUG, {
+    name: "Debug Logging",
+    hint: "Verbose decision tracing in the console for every automated turn.",
+    scope: "world",
+    config: false, // toggled from the control panel
+    type: Boolean,
+    default: false
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.DEFAULT_ARCHETYPE, {
+    name: "SETTINGS.DefaultArchetypeName",
+    hint: "SETTINGS.DefaultArchetypeHint",
+    scope: "world",
+    config: false, // exposed through the control panel instead of the core settings sheet
+    type: String,
+    choices: {
+      auto: "SETTINGS.ARCHETYPE.auto",
+      brute: "SETTINGS.ARCHETYPE.brute",
+      skirmisher: "SETTINGS.ARCHETYPE.skirmisher",
+      artillery: "SETTINGS.ARCHETYPE.artillery",
+      guardian: "SETTINGS.ARCHETYPE.guardian"
+    },
+    default: "auto"
+  });
+}
+
+export function getSetting(key) {
+  return game.settings.get(MODULE_ID, key);
+}
+
+export async function setSetting(key, value) {
+  await game.settings.set(MODULE_ID, key, value);
+}

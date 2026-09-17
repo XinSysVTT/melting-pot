@@ -1,0 +1,165 @@
+/**
+ * Melting Pot — turn engine.
+ *
+ * Listens to combat lifecycle hooks and plays the turn of any opted-in combatant.
+ * All boundary work is serialized through a single promise chain because Foundry
+ * fires combatRound/combatTurnChange from the same update without awaiting async
+ * handlers — parallel work here would race (pattern proven by the 5e reference module).
+ */
+import {getSetting, SETTINGS} from "./settings.js";
+import {log, debug, warn, error} from "./logger.js";
+import * as compat from "./compat.js";
+import {isOptedIn} from "./config.js";
+import {snapshot} from "./perception.js";
+import {decide} from "./decision.js";
+import {executePlan} from "./executor.js";
+import {moveTowards} from "./movement.js";
+import {delay} from "./utils.js";
+
+/** Serialized combat-boundary work: every hook handler queues here. */
+let _boundaryChain = Promise.resolve();
+
+/** Duplicate-execution locks keyed by combat:combatant:round:turn. */
+const _activeTurns = new Set();
+
+/** Safety cap on decisions per turn (also guards against zero-cost action loops). */
+const MAX_STEPS_PER_TURN = 10;
+
+export function registerEngineHooks() {
+  Hooks.on("combatStart", (combat) => {
+    _enqueue("combatStart", () => maybeAutomateTurn(combat, "combatStart"));
+  });
+  // combatRound covers round 1 starting from combatStart as well as round advances
+  Hooks.on("combatRound", (combat) => {
+    _enqueue("combatRound", () => maybeAutomateTurn(combat, "combatRound"));
+  });
+  Hooks.on("combatTurnChange", (combat) => {
+    _enqueue("combatTurnChange", () => maybeAutomateTurn(combat, "combatTurnChange"));
+  });
+  Hooks.on("deleteCombat", () => _activeTurns.clear());
+}
+
+function _enqueue(label, fn) {
+  _boundaryChain = _boundaryChain
+    .then(fn)
+    .catch(err => error(`boundary work "${label}" failed:`, err));
+  return _boundaryChain;
+}
+
+/* -------------------------------------------- */
+/*  Turn gating                                 */
+/* -------------------------------------------- */
+
+async function maybeAutomateTurn(combat, source) {
+  if ( !getSetting(SETTINGS.ENABLE) ) return;
+  if ( !game.user.isGM || game.paused ) return;
+
+  const combatant = combat?.combatant;
+  const actor = combatant?.actor;
+  if ( !actor || !combat?.started ) return;
+
+  if ( !isOptedIn(actor) ) return;
+
+  // Never take over a combatant an active player controls
+  if ( combatant.players?.length ) {
+    debug(`${actor.name} is controlled by a player; skipping.`);
+    return;
+  }
+  if ( compat.isIncapacitated(actor) || compat.isDead(actor) ) return;
+
+  const lock = `${combat.id}:${combatant.id}:${combat.round}:${combat.turn}`;
+  if ( _activeTurns.has(lock) ) {
+    debug(`turn already executing for ${actor.name}; skipping duplicate trigger (${source}).`);
+    return;
+  }
+  _activeTurns.add(lock);
+
+  if ( getSetting(SETTINGS.ANNOUNCE) ) {
+    compat.whisperGM(game.i18n.format("NOTIFY.TurnStart", {name: actor.name}));
+  }
+
+  const started = performance.now();
+  try {
+    const timeoutMs = getSetting(SETTINGS.TURN_TIMEOUT);
+    await Promise.race([
+      runTurn(actor, combatant),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("TURN_TIMEOUT")), timeoutMs))
+    ]);
+    if ( getSetting(SETTINGS.ANNOUNCE) ) {
+      const seconds = ((performance.now() - started) / 1000).toFixed(1);
+      compat.whisperGM(`${actor.name}: automated turn finished in ${seconds}s.`);
+    }
+  } catch (err) {
+    if ( err.message === "TURN_TIMEOUT" ) {
+      warn(`turn for ${actor.name} timed out`);
+      ui.notifications.warn(game.i18n.format("NOTIFY.TurnTimeout", {name: actor.name}));
+    } else {
+      error(`turn for ${actor.name} failed:`, err);
+      ui.notifications.error(game.i18n.format("NOTIFY.TurnError", {name: actor.name, message: err.message}));
+      if ( getSetting(SETTINGS.PAUSE_ON_ERROR) ) {
+        log("pausing game after automated turn error");
+        await game.togglePause(true);
+      }
+    }
+  } finally {
+    _activeTurns.delete(lock);
+  }
+}
+
+/* -------------------------------------------- */
+/*  Turn execution                              */
+/* -------------------------------------------- */
+
+/**
+ * Play one actor's turn: while Action Points remain, decide and execute one step
+ * at a time, re-reading the battlefield after each action.
+ */
+async function runTurn(actor, combatant) {
+  const tokenDocument = compat.getTokenDocument(actor) ?? combatant?.token?.document ?? null;
+  if ( !tokenDocument ) {
+    ui.notifications.warn(game.i18n.format("NOTIFY.NoToken", {name: actor.name}));
+    return;
+  }
+
+  let budgetFeet = compat.turnMovementFeet(actor);
+  let actionsTaken = 0;
+  let feetMoved = 0;
+
+  for ( let step = 0; step < MAX_STEPS_PER_TURN; step++ ) {
+    if ( game.paused ) break;
+    if ( compat.isDead(actor) || compat.isIncapacitated(actor) ) break;
+    if ( compat.actionPoints(actor).value <= 0 ) break;
+
+    const snap = snapshot(actor);
+    if ( !snap ) break;
+
+    const plan = decide(actor, snap, {budgetFeet});
+    if ( !plan ) break;
+
+    if ( plan.type === "move" ) {
+      const result = await moveTowards(snap, plan, budgetFeet);
+      if ( result.moved <= 0 ) {
+        debug(`movement produced no progress (${result.reason}); ending move phase.`);
+        budgetFeet = 0; // stop proposing moves this turn, but attacks may still fire
+      } else {
+        feetMoved += result.moved;
+        budgetFeet -= result.moved;
+        actionsTaken++;
+      }
+    } else {
+      const before = compat.actionPoints(actor).value;
+      await executePlan(actor, plan, {tokenDocument});
+      actionsTaken++;
+      const after = compat.actionPoints(actor).value;
+      if ( (after >= before) && (plan.type === "attack") ) {
+        warn(game.i18n.format("NOTIFY.ApNotSpent", {action: plan.actionId, name: actor.name}));
+        break; // never loop on an action that does not consume resources
+      }
+    }
+    await delay(getSetting(SETTINGS.TURN_DELAY));
+  }
+
+  if ( getSetting(SETTINGS.ANNOUNCE) && actionsTaken ) {
+    compat.whisperGM(game.i18n.format("NOTIFY.TurnEnd", {name: actor.name, actions: actionsTaken, feet: feetMoved}));
+  }
+}
