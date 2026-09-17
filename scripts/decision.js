@@ -59,10 +59,27 @@ export function decide(actor, snap, ctx) {
   // Nothing attackable in range: move if budget allows, otherwise fall through to filler
   if ( ctx.budgetFeet > 0 ) {
     debug("decision: move toward", target.actor.name, `(budget ${ctx.budgetFeet}ft)`);
-    return {type: "move", target, profile, reason: "attack"};
+    return {
+      type: "move",
+      target,
+      profile,
+      reason: "attack",
+      // Artillery holds at a fraction of its own longest weapon range; melee closes fully
+      desiredRange: profile.prefersRanged ? standoffRange(actor, profile) : 0
+    };
   }
 
   return fillerPlan(actor, ap, profile);
+}
+
+/** Preferred engagement distance in feet for a ranged profile, from the acting actor's weapons. */
+function standoffRange(actor, profile) {
+  let max = 30;
+  for ( const w of compat.equippedWeapons(actor) ) {
+    const r = w?.system?.range?.maximum;
+    if ( Number.isFinite(r) ) max = Math.max(max, r);
+  }
+  return max * profile.standoffPct;
 }
 
 /**

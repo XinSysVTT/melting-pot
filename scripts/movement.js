@@ -32,7 +32,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
   const targetCell = pointToCell(targetCenter, size);
 
   // Already in the desired position?
-  const desiredRange = desiredRangeFeet(plan, targetDoc);
+  const desiredRange = plan.desiredRange ?? 0;
   const currentDistance = plan.target.distanceFeet;
   if ( plan.profile.prefersRanged && (currentDistance <= desiredRange * 1.1) ) {
     return {moved: 0, reason: "in-standoff"};
@@ -65,18 +65,6 @@ export async function moveTowards(snap, plan, budgetFeet) {
   return {moved, reason: "moved"};
 }
 
-/** Preferred final distance from the target for this plan, in feet. */
-function desiredRangeFeet(plan, targetDoc) {
-  if ( !plan.profile.prefersRanged ) return 0;
-  // Stand off at a fraction of the longest equipped weapon range
-  let max = 30;
-  for ( const w of compat.equippedWeapons(plan.target.actor) ) {
-    const r = w?.system?.range?.maximum;
-    if ( Number.isFinite(r) ) max = Math.max(max, r);
-  }
-  return max * plan.profile.standoffPct;
-}
-
 /**
  * Melee positioning: the nearest free cell within radius 2 of the target that is
  * closer to the target than we are now.
@@ -97,7 +85,7 @@ function engageCell(selfCell, targetCell) {
 
 /**
  * Ranged positioning: a free cell roughly at the standoff distance from the target,
- * sampled along the self→target line.
+ * sampled along the target→self line (the standoff is measured from the TARGET).
  */
 function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budgetFeet) {
   const selfCenter = cellCenter(selfCell, size);
@@ -106,7 +94,7 @@ function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budget
   const standoffPx = Math.min(standoffFeet, budgetFeet) * feetToPx;
   const totalPx = Math.hypot(targetCenter.x - selfCenter.x, targetCenter.y - selfCenter.y);
   const t = totalPx > 0 ? Math.min(standoffPx / totalPx, 1) : 0;
-  const point = lerpPoint(selfCenter, targetCenter, t);
+  const point = lerpPoint(targetCenter, selfCenter, t);
   return nearestFreeCell(pointToCell(point, size));
 }
 
