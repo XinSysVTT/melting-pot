@@ -59,14 +59,14 @@ export async function moveTowards(snap, plan, budgetFeet) {
   }
   debug(`movement: goal=${JSON.stringify(goalCell)} dest=(${Math.round(destination.x)},${Math.round(destination.y)}) straight=${Math.round(straight)}px budgetPx=${Math.round(budgetPx)} from=(${selfCenter.x},${selfCenter.y})`);
 
-  // Measure from document coordinates (updated when the movement applies), not the
-  // animated placeable, which trails the update while the token animates
+  // Measure from the requested destination — the document updates asynchronously
+  // while the token animates, so re-reading it here can race the movement
   const oldX = selfDoc.x, oldY = selfDoc.y;
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
   if ( !completed ) return {moved: 0, reason: "blocked"};
 
-  const moved = Math.round(pxToFeet(Math.hypot(selfDoc.x - oldX, selfDoc.y - oldY), size, distance));
-  debug(`movement: moved ${moved} ft → (${selfDoc.x}, ${selfDoc.y})`);
+  const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
+  debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
   return {moved, reason: "moved"};
 }
 
