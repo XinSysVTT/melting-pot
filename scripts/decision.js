@@ -45,11 +45,11 @@ export function decide(actor, snap, ctx) {
   const target = pickTarget(enemies, profile, {preferRanged: profile.prefersRanged});
   if ( !target ) return fillerPlan(actor, ap, profile);
 
-  // Collect affordable attack actions, best-fit first
+  // Collect affordable attack actions that are actually usable at the current distance
   const attacks = Object.values(compat.actions(actor) ?? {})
     .filter(a => compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && compat.isAffordable(a, actor));
   if ( attacks.length ) {
-    const chosen = chooseAttack(attacks, target, profile);
+    const chosen = chooseAttack(attacks, target, actor);
     if ( chosen ) {
       debug("decision: attack", chosen.id, "→", target.actor.name);
       return {type: "attack", actionId: chosen.id, target};
@@ -83,36 +83,31 @@ function standoffRange(actor, profile) {
 }
 
 /**
- * Choose the attack action that best fits the current distance: prefer ranged
- * actions at distance and melee actions up close; break ties on higher AP cost
- * (spend big hits while points remain).
+ * Choose the attack action that best fits the current distance. Only actions usable
+ * at the target's current distance are eligible — out-of-range attacks return null so
+ * the engine moves first. Melee actions are preferred in engagement, ranged at distance;
+ * ties break on higher AP cost (spend big hits while points remain).
  */
-function chooseAttack(attacks, target, profile) {
+function chooseAttack(attacks, target, actor) {
   const melee = meleeRangeFeet();
-  const inMelee = target.distanceFeet <= melee;
-
-  const ranked = attacks.map(action => {
+  const ranked = [];
+  for ( const action of attacks ) {
     const usage = action.usage ?? {};
-    let fit = 0;
-    if ( inMelee && usage.isMelee ) fit += 2;
-    if ( !inMelee && usage.isRanged ) fit += 2;
-    if ( !inMelee && usage.isMelee ) fit -= 1;
-    // Ranged actions must respect their declared maximum range
+    const declaredMax = compat.attackRangeFeet(action, actor);
+    let maxRange;
     if ( usage.isRanged ) {
-      const max = compat.attackRangeFeet(action, null);
-      if ( Number.isFinite(max) && (target.distanceFeet > max) ) fit -= 10;
+      if ( !Number.isFinite(declaredMax) ) continue; // unknown ranged reach: do not gamble
+      maxRange = declaredMax;
+    } else {
+      maxRange = Math.max(melee, Number.isFinite(declaredMax) ? declaredMax : 0);
     }
-    return {action, fit, cost: compat.actionCost(action).action};
-  }).filter(r => r.fit > -5);
+    if ( target.distanceFeet > maxRange ) continue;
 
+    const fit = (usage.isMelee && (target.distanceFeet <= melee)) ? 2 : usage.isRanged ? 2 : 1;
+    ranked.push({action, fit, cost: compat.actionCost(action).action});
+  }
   ranked.sort((a, b) => (b.fit - a.fit) || (b.cost - a.cost));
-  const best = ranked[0];
-  if ( !best ) return null;
-
-  // A melee-preferring profile will not start ranged attacks from engagement
-  // distance with a ranged weapon when a melee option exists — ranked sort handles
-  // the common cases; MVP keeps this simple.
-  return best.action;
+  return ranked[0]?.action ?? null;
 }
 
 /** End-of-turn filler: defend if affordable, otherwise end the turn. */

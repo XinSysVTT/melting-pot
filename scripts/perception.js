@@ -24,7 +24,7 @@ import {tokenCenter, pointToCell} from "./utils.js";
  */
 export function snapshot(actor) {
   const token = compat.getToken(actor);
-  const tokenDocument = token?.document ?? null;
+  const tokenDocument = token?.document ?? token ?? null; // placeable or TokenDocument — normalize
   if ( !tokenDocument ) return null;
 
   const size = compat.gridInfo().size;

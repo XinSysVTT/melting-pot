@@ -55,13 +55,14 @@ export async function moveTowards(snap, plan, budgetFeet) {
     destination = cellCenter(clippedCell, size);
   }
 
-  const oldCenter = {...selfCenter};
+  // Measure from document coordinates (updated when the movement applies), not the
+  // animated placeable, which trails the update while the token animates
+  const oldX = selfDoc.x, oldY = selfDoc.y;
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
   if ( !completed ) return {moved: 0, reason: "blocked"};
 
-  const newCenter = tokenCenter(selfDoc);
-  const moved = Math.round(pxToFeet(Math.hypot(newCenter.x - oldCenter.x, newCenter.y - oldCenter.y), size, distance));
-  debug("movement: moved", moved, "ft →", destination);
+  const moved = Math.round(pxToFeet(Math.hypot(selfDoc.x - oldX, selfDoc.y - oldY), size, distance));
+  debug(`movement: moved ${moved} ft → (${selfDoc.x}, ${selfDoc.y})`);
   return {moved, reason: "moved"};
 }
 

@@ -16,5 +16,12 @@ export async function executePlan(actor, plan, {tokenDocument} = {}) {
   const forcedTargets = plan.target ? [plan.target.actor] : [];
   debug("executor:", plan.type, plan.actionId, "→", forcedTargets.map(t => t.name).join(", ") || "(no target)");
   const result = await compat.useAction(actor, plan.actionId, {tokenDocument, forcedTargets});
+
+  // Crucible applies costs/effects on message confirmation — confirm what we just created
+  const pending = compat.pendingActionMessage();
+  if ( pending ) {
+    debug("executor: confirming message", pending.id);
+    await compat.confirmActionMessage(pending);
+  }
   return result instanceof Object;
 }

@@ -29,10 +29,8 @@ export function sameCell(a, b) {
   return (a.col === b.col) && (a.row === b.row);
 }
 
-/** Token center pixel point, working from the document when the placeable is unavailable. */
+/** Token center pixel point. Since Foundry v12, TokenDocument#x/y represent the token center. */
 export function tokenCenter(tokenDocument) {
-  if ( tokenDocument?.object?.center ) return tokenDocument.object.center;
-  // Since Foundry v12, TokenDocument#x/y represent the token center
   return {x: tokenDocument?.x ?? 0, y: tokenDocument?.y ?? 0};
 }
 

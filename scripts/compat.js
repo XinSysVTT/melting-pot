@@ -64,13 +64,15 @@ export function defenseTotal(actor, type) {
 /*  Tokens, dispositions, distances             */
 /* -------------------------------------------- */
 
-/** The primary Token (placeable) for this Actor on the viewed scene, or null. */
+/** The primary Token (placeable or TokenDocument — getActiveTokens depends on core args) for this Actor, or null. */
 export function getToken(actor) {
   return actor?.getActiveTokens?.(true, true)?.[0] ?? null;
 }
 
 export function getTokenDocument(actor) {
-  return getToken(actor)?.document ?? null;
+  const token = getToken(actor);
+  // getActiveTokens(true, true) returns TokenDocuments; (true, false) returns placeables — normalize
+  return token?.document ?? token ?? null;
 }
 
 /**
@@ -192,6 +194,23 @@ export async function useAction(actor, actionId, {tokenDocument = null, forcedTa
   } finally {
     if ( action.usage ) action.usage.forcedTargets = previous;
   }
+}
+
+/**
+ * Confirm an action's chat message. Crucible applies resource costs and effects when
+ * the action's ChatMessage is confirmed, not during Action#use — automation must confirm
+ * explicitly or the turn's AP budget never moves.
+ */
+export async function confirmActionMessage(message) {
+  const Action = game.system?.api?.models?.CrucibleAction;
+  if ( Action?.confirmMessage ) return Action.confirmMessage(message);
+  console.warn("[melting-pot] CrucibleAction.confirmMessage unavailable; message left unconfirmed.");
+  return null;
+}
+
+/** The newest unconfirmed Crucible action message, or null. */
+export function pendingActionMessage() {
+  return [...game.messages].reverse().find(m => m.flags?.crucible?.action && !m.flags.crucible?.confirmed) ?? null;
 }
 
 /* -------------------------------------------- */

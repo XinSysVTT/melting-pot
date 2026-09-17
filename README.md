@@ -51,7 +51,8 @@ combat hooks ──► engine (serialized boundary chain, locks, timeout)
 - **Eligibility**: per-actor flag `flags.melting-pot.auto`.
 - **Allegiance**: `CrucibleActor.getDispositionTowards` — the same disposition-based rules the system uses.
 - **Actions**: the actor's prepared `CrucibleAction` registry (`actor.actions`), filtered by `usage.isAttack`, affordability against `actor.resources.action/focus/heroism`.
-- **Execution**: `actor.useAction(actionId, {dialog: false})` with targets injected via `action.usage.forcedTargets` — the system's own programmatic-targeting mechanism.
+- **Execution**: `actor.useAction(actionId, {dialog: false})` with targets injected via `action.usage.forcedTargets` — the system's own programmatic-targeting mechanism. Crucible applies costs and effects only when the action's chat message is **confirmed**, so the executor confirms each message it creates via `CrucibleAction.confirmMessage`.
+- **Pause interplay**: the engine never acts while the game is paused (Foundry's "auto-pause on combat start" therefore delays the first automated turn until the GM unpauses — by design).
 - **Movement**: physical reposition via v14 `TokenDocument#move` (pathfinding), budgeted at 6 strides × actor stride length per turn. Crucible's own `move` action is *not* invoked in the MVP — revisit once its no-dialog behavior is well understood.
 - **Profiles**: Brute (close and crush), Skirmisher (finish and reposition), Artillery (keep at range), Guardian (defend-heavy). Inference is currently equipment-based; per-actor override lives on the actor.
 

@@ -115,7 +115,7 @@ async function maybeAutomateTurn(combat, source) {
  * at a time, re-reading the battlefield after each action.
  */
 async function runTurn(actor, combatant) {
-  const tokenDocument = compat.getTokenDocument(actor) ?? combatant?.token?.document ?? null;
+  const tokenDocument = compat.getTokenDocument(actor) ?? combatant?.token ?? null;
   if ( !tokenDocument ) {
     ui.notifications.warn(game.i18n.format("NOTIFY.NoToken", {name: actor.name}));
     return;
@@ -146,6 +146,10 @@ async function runTurn(actor, combatant) {
         budgetFeet -= result.moved;
         actionsTaken++;
       }
+    } else if ( plan.type === "filler" ) {
+      await executePlan(actor, plan, {tokenDocument});
+      actionsTaken++;
+      break; // filler ends the turn by definition
     } else {
       const before = compat.actionPoints(actor).value;
       await executePlan(actor, plan, {tokenDocument});
