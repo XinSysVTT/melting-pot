@@ -6,7 +6,7 @@
  * the v14 pathfinding move workflow which handles walls and animation.
  */
 import * as compat from "./compat.js";
-import {tokenCenter, pointToCell, cellCenter, cellDistance, ringAround, sameCell, lerpPoint} from "./utils.js";
+import {tokenCenter, pointToCell, cellCenter, cellDistance, ringAround, sameCell, lerpPoint, delay} from "./utils.js";
 import {debug} from "./logger.js";
 
 /**
@@ -39,8 +39,8 @@ export async function moveTowards(snap, plan, budgetFeet) {
   }
 
   const goalCell = plan.profile.prefersRanged
-    ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet)
-    : engageCell(selfCell, targetCell);
+    ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self)
+    : engageCell(selfCell, targetCell, snap.self);
 
   if ( !goalCell || sameCell(goalCell, selfCell) ) {
     debug(`movement: no goal (goal=${JSON.stringify(goalCell)}, self=${JSON.stringify(selfCell)}, target=${JSON.stringify(targetCell)})`);
@@ -53,7 +53,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
   const budgetPx = budgetFeet * (size / distance);
   if ( straight > budgetPx ) {
     const clipped = lerpPoint(selfCenter, destination, budgetPx / straight);
-    const clippedCell = nearestFreeCell(pointToCell(clipped, size));
+    const clippedCell = nearestFreeCell(pointToCell(clipped, size), snap.self);
     if ( !clippedCell || sameCell(clippedCell, selfCell) ) return {moved: 0, reason: "budget"};
     destination = cellCenter(clippedCell, size);
   }
@@ -67,17 +67,19 @@ export async function moveTowards(snap, plan, budgetFeet) {
 
   const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
   debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
+  // Walk-time pacing so the turn reads like a creature moving, not a teleport
+  await delay(Math.min(2500, 400 + Math.round(moved) * 50));
   return {moved, reason: "moved"};
 }
 
 /**
  * Melee positioning: the nearest free cell within radius 2 of the target that is
- * closer to the target than we are now.
+ * closer to the target than we are now, keeping one cell of spacing from other creatures.
  */
-function engageCell(selfCell, targetCell) {
+function engageCell(selfCell, targetCell, selfDoc) {
   const candidates = ringAround(targetCell, 2)
     .filter(c => cellDistance(c, targetCell) <= 2)
-    .filter(c => !isOccupied(c))
+    .filter(c => !isOccupied(c, selfDoc))
     .map(c => ({cell: c, fromSelf: cellDistance(c, selfCell)}))
     .sort((a, b) => a.fromSelf - b.fromSelf);
   for ( const {cell} of candidates ) {
@@ -92,7 +94,7 @@ function engageCell(selfCell, targetCell) {
  * Ranged positioning: a free cell roughly at the standoff distance from the target,
  * sampled along the target→self line (the standoff is measured from the TARGET).
  */
-function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budgetFeet) {
+function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budgetFeet, selfDoc) {
   const selfCenter = cellCenter(selfCell, size);
   const targetCenter = cellCenter(targetCell, size);
   const feetToPx = size / distance;
@@ -100,28 +102,33 @@ function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budget
   const totalPx = Math.hypot(targetCenter.x - selfCenter.x, targetCenter.y - selfCenter.y);
   const t = totalPx > 0 ? Math.min(standoffPx / totalPx, 1) : 0;
   const point = lerpPoint(targetCenter, selfCenter, t);
-  return nearestFreeCell(pointToCell(point, size));
+  return nearestFreeCell(pointToCell(point, size), selfDoc);
 }
 
 /**
- * Find the nearest unoccupied cell to `cell`, preferring the side of `towardCell`
- * (candidates on the far side of the target are rejected for engagement moves).
+ * Find the nearest cell to `cell` that keeps one cell of spacing from every other
+ * creature — tokens must never stack. The acting token itself is ignored.
  */
-function nearestFreeCell(cell) {
-  if ( !isOccupied(cell) ) return cell;
-  const candidates = ringAround(cell, 2)
-    .filter(c => !isOccupied(c))
+function nearestFreeCell(cell, selfDoc) {
+  if ( !isOccupied(cell, selfDoc) ) return cell;
+  const candidates = ringAround(cell, 3)
+    .filter(c => !isOccupied(c, selfDoc))
     .sort((a, b) => cellDistance(a, cell) - cellDistance(b, cell));
   return candidates[0] ?? null;
 }
 
-/** Is a grid cell occupied by any token's center? */
-function isOccupied(cell) {
+/**
+ * Is a cell free? A cell counts as occupied when any other creature's center sits
+ * in it or in one of its 8 neighboring cells — Crucible hitboxes are wider than a
+ * cell, so center-in-cell alone lets tokens visually stack.
+ */
+function isOccupied(cell, selfDoc) {
   const size = compat.gridInfo().size;
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
+    if ( selfDoc && (doc.id === selfDoc.id) ) continue;
     const other = pointToCell(tokenCenter(doc), size);
-    if ( (other.col === cell.col) && (other.row === cell.row) ) return true;
+    if ( cellDistance(other, cell) <= 1 ) return true;
   }
   return false;
 }

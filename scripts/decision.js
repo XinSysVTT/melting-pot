@@ -46,44 +46,53 @@ export function decide(actor, snap, ctx) {
   const target = pickTarget(enemies, profile, {preferRanged: profile.prefersRanged});
   if ( !target ) return fillerPlan(actor, ap, profile, rejected);
 
+  const standoff = profile.prefersRanged ? standoffRange(actor, profile) : 0;
+
   // Collect affordable attack actions that are actually usable at the current distance.
   // Registry actions (weapons, talents) plus constructed "spell.*" actions for known spells.
   const attacks = [
     ...Object.values(compat.actions(actor) ?? {}),
     ...compat.spellActions(actor)
   ].filter(a => compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && !rejected.has(a.id) && compat.isAffordable(a, actor));
-  if ( attacks.length ) {
-    const chosen = chooseAttack(attacks, target, actor);
-    if ( chosen ) {
-      debug("decision: attack", chosen.id, "→", target.actor.name);
-      return {type: "attack", actionId: chosen.id, target};
-    }
+  const chosen = attacks.length ? chooseAttack(attacks, target, actor) : null;
+
+  // Ranged profiles keep their distance: when an enemy closes inside half the
+  // preferred standoff, kite away before attacking (once movement budget remains)
+  const tooClose = profile.prefersRanged && (target.distanceFeet < standoff * 0.5);
+  if ( chosen && !tooClose ) {
+    debug("decision: attack", chosen.id, "→", target.actor.name);
+    return {type: "attack", actionId: chosen.id, target};
   }
 
-  // Nothing attackable in range: move if budget allows, otherwise fall through to filler
+  // Nothing attackable in range (or kiting): move if budget allows
   if ( ctx.budgetFeet > 0 ) {
-    debug("decision: move toward", target.actor.name, `(budget ${ctx.budgetFeet}ft)`);
+    debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${ctx.budgetFeet}ft)`);
     return {
       type: "move",
       target,
       profile,
-      reason: "attack",
-      // Artillery holds at a fraction of its own longest weapon range; melee closes fully
-      desiredRange: profile.prefersRanged ? standoffRange(actor, profile) : 0
+      reason: tooClose ? "kite" : "attack",
+      // Artillery holds at a fraction of its own longest attack range; melee closes fully
+      desiredRange: standoff
     };
   }
 
   return fillerPlan(actor, ap, profile, rejected);
 }
 
-/** Preferred engagement distance in feet for a ranged profile, from the acting actor's weapons. */
+/** Preferred engagement distance in feet for a ranged profile: longest attack reach (spells included). */
 function standoffRange(actor, profile) {
-  let max = 30;
+  let max = 0;
   for ( const w of compat.equippedWeapons(actor) ) {
     const r = w?.system?.range?.maximum;
     if ( Number.isFinite(r) ) max = Math.max(max, r);
   }
-  return max * profile.standoffPct;
+  for ( const sa of compat.spellActions(actor) ) {
+    if ( !sa.usage?.isAttack ) continue;
+    const r = sa.range?.maximum;
+    if ( Number.isFinite(r) ) max = Math.max(max, r);
+  }
+  return (max || 30) * profile.standoffPct;
 }
 
 /**

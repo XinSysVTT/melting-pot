@@ -69,11 +69,13 @@ function worldDefault() {
 }
 
 /**
- * Infer a profile from the actor's equipment: any equipped ranged weapon → artillery,
- * otherwise brute. Deliberately simple; richer inference (taxonomy/archetype scanning)
- * is post-MVP.
+ * Infer a profile from the actor's offensive options: any attack spell with real
+ * range or any equipped ranged weapon → artillery (keep distance), otherwise brute.
  */
 export function inferArchetype(actor) {
+  const rangedSpells = compat.spellActions(actor).filter(a =>
+    a.usage?.isAttack && Number.isFinite(a.range?.maximum) && (a.range.maximum >= 10));
+  if ( rangedSpells.length ) return "artillery";
   const ranged = compat.equippedWeapons(actor).some(w => {
     const max = w?.system?.range?.maximum;
     return Number.isFinite(max) && (max >= 15);

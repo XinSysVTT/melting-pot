@@ -30,7 +30,7 @@ export function registerSettings() {
     scope: "world",
     config: true,
     type: Number,
-    default: 400,
+    default: 900,
     range: {min: 0, max: 3000, step: 50}
   });
 

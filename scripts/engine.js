@@ -148,6 +148,7 @@ async function runTurn(actor, combatant) {
         feetMoved += result.moved;
         budgetFeet -= result.moved;
         actionsTaken++;
+        if ( plan.reason === "kite" ) budgetFeet = 0; // one retreat per turn, then fight
       }
     } else if ( plan.type === "filler" ) {
       const outcome = await executePlan(actor, plan, {tokenDocument});
