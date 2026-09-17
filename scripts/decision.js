@@ -16,7 +16,7 @@ import {debug} from "./logger.js";
 
 /** Universal actions the MVP deliberately never invokes. */
 const UNSUPPORTED = new Set([
-  "move", "fall", "cast", "search", "rest", "reload", "delay",
+  "move", "fall", "search", "rest", "reload", "delay",
   "escape", "reactiveStrike", "throwWeapon", "investiture", "summon"
 ]);
 
@@ -45,9 +45,12 @@ export function decide(actor, snap, ctx) {
   const target = pickTarget(enemies, profile, {preferRanged: profile.prefersRanged});
   if ( !target ) return fillerPlan(actor, ap, profile);
 
-  // Collect affordable attack actions that are actually usable at the current distance
-  const attacks = Object.values(compat.actions(actor) ?? {})
-    .filter(a => compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && compat.isAffordable(a, actor));
+  // Collect affordable attack actions that are actually usable at the current distance.
+  // Registry actions (weapons, talents) plus constructed "spell.*" actions for known spells.
+  const attacks = [
+    ...Object.values(compat.actions(actor) ?? {}),
+    ...compat.spellActions(actor)
+  ].filter(a => compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && compat.isAffordable(a, actor));
   if ( attacks.length ) {
     const chosen = chooseAttack(attacks, target, actor);
     if ( chosen ) {

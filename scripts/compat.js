@@ -180,16 +180,51 @@ export function equippedWeapons(actor) {
 }
 
 /**
+ * Castable spell actions for this actor: one CrucibleSpellAction per known iconic
+ * spell composition. Spell actions are NOT part of actor.actions — the system builds
+ * them on demand for "spell.*" ids (see CrucibleActor.macroAction).
+ * @returns {CrucibleSpellAction[]}
+ */
+export function spellActions(actor) {
+  const SpellAction = game.system?.api?.models?.CrucibleSpellAction;
+  const grimoire = actor?.grimoire ?? actor?.system?.grimoire;
+  if ( !SpellAction || !grimoire?.iconicSpells ) return [];
+  const actions = [];
+  for ( const spell of grimoire.iconicSpells ) {
+    if ( spell.system?.isKnown === false ) continue;
+    for ( const a of spell.system?.actions ?? [] ) {
+      const id = `spell.${a.rune || "none"}.${a.gesture || "none"}.${a.inflection || "none"}`;
+      try {
+        actions.push(SpellAction.fromId(id, {actor}));
+      } catch (err) {
+        console.warn(`[melting-pot] could not build spell action ${id}:`, err);
+      }
+    }
+  }
+  return actions;
+}
+
+/**
  * Execute an action without any dialog, forcing the given target actors.
  * forcedTargets is read by CrucibleAction.acquireTargets and is the mechanism the
  * system itself uses for programmatic targeting (hazard dialogs, AI actors).
+ * Handles "spell.*" ids, which are constructed on demand instead of registry lookups.
  */
 export async function useAction(actor, actionId, {tokenDocument = null, forcedTargets = []} = {}) {
-  const action = actor?.actions?.[actionId];
-  if ( !action ) throw new Error(`Action "${actionId}" does not exist on actor "${actor?.name}"`);
+  let action;
+  if ( actionId.startsWith("spell.") ) {
+    action = spellActions(actor).find(a => a.id === actionId);
+    if ( !action ) throw new Error(`Spell action "${actionId}" is not available on actor "${actor?.name}"`);
+  } else {
+    action = actor?.actions?.[actionId];
+    if ( !action ) throw new Error(`Action "${actionId}" does not exist on actor "${actor?.name}"`);
+  }
   const previous = action.usage?.forcedTargets;
   if ( action.usage ) action.usage.forcedTargets = forcedTargets;
   try {
+    if ( actionId.startsWith("spell.") ) {
+      return await action.use({dialog: false, token: tokenDocument});
+    }
     return await actor.useAction(actionId, {dialog: false, token: tokenDocument});
   } finally {
     if ( action.usage ) action.usage.forcedTargets = previous;
