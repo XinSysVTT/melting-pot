@@ -42,7 +42,10 @@ export async function moveTowards(snap, plan, budgetFeet) {
     ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet)
     : engageCell(selfCell, targetCell);
 
-  if ( !goalCell || sameCell(goalCell, selfCell) ) return {moved: 0, reason: "no-goal"};
+  if ( !goalCell || sameCell(goalCell, selfCell) ) {
+    debug(`movement: no goal (goal=${JSON.stringify(goalCell)}, self=${JSON.stringify(selfCell)}, target=${JSON.stringify(targetCell)})`);
+    return {moved: 0, reason: "no-goal"};
+  }
 
   // Clip the destination to the movement budget along the straight-line direction
   let destination = cellCenter(goalCell, size);
@@ -54,6 +57,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
     if ( !clippedCell || sameCell(clippedCell, selfCell) ) return {moved: 0, reason: "budget"};
     destination = cellCenter(clippedCell, size);
   }
+  debug(`movement: goal=${JSON.stringify(goalCell)} dest=(${Math.round(destination.x)},${Math.round(destination.y)}) straight=${Math.round(straight)}px budgetPx=${Math.round(budgetPx)} from=(${selfCenter.x},${selfCenter.y})`);
 
   // Measure from document coordinates (updated when the movement applies), not the
   // animated placeable, which trails the update while the token animates

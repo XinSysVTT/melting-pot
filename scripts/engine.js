@@ -60,9 +60,11 @@ async function maybeAutomateTurn(combat, source) {
 
   if ( !isOptedIn(actor) ) return;
 
-  // Never take over a combatant an active player controls
-  if ( combatant.players?.length ) {
-    debug(`${actor.name} is controlled by a player; skipping.`);
+  // Never take over a combatant while an owning player is actively connected —
+  // ownership alone is not enough to skip (absent players' characters can be automated)
+  const activeOwners = (combatant.players ?? []).filter(u => u.active);
+  if ( activeOwners.length ) {
+    debug(`${actor.name} has an active player owner; skipping.`);
     return;
   }
   if ( compat.isIncapacitated(actor) || compat.isDead(actor) ) return;
@@ -124,6 +126,7 @@ async function runTurn(actor, combatant) {
   let budgetFeet = compat.turnMovementFeet(actor);
   let actionsTaken = 0;
   let feetMoved = 0;
+  const rejected = new Set(); // actions the system refused this turn — try something else
 
   for ( let step = 0; step < MAX_STEPS_PER_TURN; step++ ) {
     if ( game.paused ) break;
@@ -133,7 +136,7 @@ async function runTurn(actor, combatant) {
     const snap = snapshot(actor);
     if ( !snap ) break;
 
-    const plan = decide(actor, snap, {budgetFeet});
+    const plan = decide(actor, snap, {budgetFeet, rejected});
     if ( !plan ) break;
 
     if ( plan.type === "move" ) {
@@ -147,15 +150,23 @@ async function runTurn(actor, combatant) {
         actionsTaken++;
       }
     } else if ( plan.type === "filler" ) {
-      await executePlan(actor, plan, {tokenDocument});
+      const outcome = await executePlan(actor, plan, {tokenDocument});
       actionsTaken++;
+      if ( outcome?.rejected ) {
+        rejected.add(plan.actionId);
+        continue; // try the next filler / end the turn
+      }
       break; // filler ends the turn by definition
     } else {
       const before = compat.actionPoints(actor).value;
-      await executePlan(actor, plan, {tokenDocument});
+      const outcome = await executePlan(actor, plan, {tokenDocument});
+      if ( outcome?.rejected ) {
+        rejected.add(plan.actionId);
+        continue; // try the next-best attack
+      }
       actionsTaken++;
       const after = compat.actionPoints(actor).value;
-      if ( (after >= before) && (plan.type === "attack") ) {
+      if ( after >= before ) {
         warn(game.i18n.format("NOTIFY.ApNotSpent", {action: plan.actionId, name: actor.name}));
         break; // never loop on an action that does not consume resources
       }

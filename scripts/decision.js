@@ -30,27 +30,28 @@ function meleeRangeFeet() {
  * Decide the next step of the turn.
  * @param {CrucibleActor} actor
  * @param {object} snap        perception snapshot
- * @param {object} ctx         {budgetFeet: number} remaining reposition budget
+ * @param {object} ctx         {budgetFeet: number, rejected: Set<string>} rejected action ids this turn
  * @returns {object|null} plan
  */
 export function decide(actor, snap, ctx) {
   const profile = resolveArchetype(actor);
   const ap = compat.actionPoints(actor).value;
+  const rejected = ctx.rejected ?? new Set();
 
   const enemies = snap.enemies.filter(e => !e.incapacitated);
   if ( !enemies.length ) {
-    return fillerPlan(actor, ap, profile);
+    return fillerPlan(actor, ap, profile, rejected);
   }
 
   const target = pickTarget(enemies, profile, {preferRanged: profile.prefersRanged});
-  if ( !target ) return fillerPlan(actor, ap, profile);
+  if ( !target ) return fillerPlan(actor, ap, profile, rejected);
 
   // Collect affordable attack actions that are actually usable at the current distance.
   // Registry actions (weapons, talents) plus constructed "spell.*" actions for known spells.
   const attacks = [
     ...Object.values(compat.actions(actor) ?? {}),
     ...compat.spellActions(actor)
-  ].filter(a => compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && compat.isAffordable(a, actor));
+  ].filter(a => compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && !rejected.has(a.id) && compat.isAffordable(a, actor));
   if ( attacks.length ) {
     const chosen = chooseAttack(attacks, target, actor);
     if ( chosen ) {
@@ -72,7 +73,7 @@ export function decide(actor, snap, ctx) {
     };
   }
 
-  return fillerPlan(actor, ap, profile);
+  return fillerPlan(actor, ap, profile, rejected);
 }
 
 /** Preferred engagement distance in feet for a ranged profile, from the acting actor's weapons. */
@@ -114,9 +115,9 @@ function chooseAttack(attacks, target, actor) {
 }
 
 /** End-of-turn filler: defend if affordable, otherwise end the turn. */
-function fillerPlan(actor, ap, profile) {
+function fillerPlan(actor, ap, profile, rejected) {
   const defend = compat.actions(actor)?.defend;
-  if ( defend && (ap > 0) && compat.isAffordable(defend, actor) ) {
+  if ( defend && !rejected.has("defend") && (ap > 0) && compat.isAffordable(defend, actor) ) {
     debug("decision: filler defend");
     return {type: "filler", actionId: "defend"};
   }

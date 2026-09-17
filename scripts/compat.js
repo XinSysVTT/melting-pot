@@ -189,11 +189,13 @@ export function spellActions(actor) {
   const SpellAction = game.system?.api?.models?.CrucibleSpellAction;
   const grimoire = actor?.grimoire ?? actor?.system?.grimoire;
   if ( !SpellAction || !grimoire?.iconicSpells ) return [];
+  // Component references may be lowercase id strings or resolved config objects with .id
+  const part = (v) => (typeof v === "string" ? v : (v?.id ?? "none")).toLowerCase();
   const actions = [];
   for ( const spell of grimoire.iconicSpells ) {
     if ( spell.system?.isKnown === false ) continue;
     for ( const a of spell.system?.actions ?? [] ) {
-      const id = `spell.${a.rune || "none"}.${a.gesture || "none"}.${a.inflection || "none"}`;
+      const id = `spell.${part(a.rune)}.${part(a.gesture)}.${part(a.inflection)}`;
       try {
         actions.push(SpellAction.fromId(id, {actor}));
       } catch (err) {
@@ -272,13 +274,16 @@ export function gridBounds() {
 
 /**
  * Move a token to a pixel destination using the v14 pathfinding move workflow,
- * falling back to a direct document update.
+ * falling back to a direct document update. TokenDocument#move resolves to a boolean
+ * (true = arrived, false = blocked/no path).
  */
 export async function moveTokenTo(tokenDocument, x, y) {
   if ( typeof tokenDocument.move === "function" ) {
     try {
-      const results = await tokenDocument.move({x, y});
-      return results?.completed !== false;
+      const result = await tokenDocument.move({x, y});
+      const ok = (result === true) || (typeof result === "object" && result !== null && result.completed !== false);
+      if ( ok ) return true;
+      return false; // blocked — do not teleport through the obstruction
     } catch (err) {
       console.warn("[melting-pot] TokenDocument#move failed, falling back to update:", err);
     }

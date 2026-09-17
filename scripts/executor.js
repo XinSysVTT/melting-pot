@@ -17,11 +17,17 @@ export async function executePlan(actor, plan, {tokenDocument} = {}) {
   debug("executor:", plan.type, plan.actionId, "→", forcedTargets.map(t => t.name).join(", ") || "(no target)");
   const result = await compat.useAction(actor, plan.actionId, {tokenDocument, forcedTargets});
 
+  // use() resolves null when the system rejected the action (unmet requirements, no hands, ...)
+  if ( result === null || result === undefined ) {
+    debug("executor: action rejected by the system");
+    return {rejected: true};
+  }
+
   // Crucible applies costs/effects on message confirmation — confirm what we just created
   const pending = compat.pendingActionMessage();
   if ( pending ) {
     debug("executor: confirming message", pending.id);
     await compat.confirmActionMessage(pending);
   }
-  return result instanceof Object;
+  return {rejected: false};
 }
