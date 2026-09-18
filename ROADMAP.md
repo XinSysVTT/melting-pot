@@ -54,10 +54,11 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Thresholds with hysteresis: waver → defensive posture (refuses to advance); rout → escape + flee away from the nearest threat, refuses to attack; rallying requires real recovery.
 - ✅ Starting-morale override + morale immunity per actor (`melting-pot.morale`, `melting-pot.moraleImmune`); world toggle in settings.
 
-### M3 — Spell & support AI v2
-- Friendly-fire avoidance for region/AOE spells (count allies in region targets before casting).
-- Support casting: healing/restoration for wounded allies (e.g. Lifebloom, Revive), self-buffs (Invisibility, Protective Mirage) when wounded or engaged, focus conservation thresholds.
-- Summon spells (Crucible `target.type: "summon"`) — place summons as combatants.
+### M3 — Spell & support AI v2 ✅ shipped in 0.3.1
+- ✅ Spell actions constructed with the spell's own action data (fromId under-configures); kinds classified via `damage.restoration` / target type (`mpKind`).
+- ✅ Support phase before offense: heal the most wounded ally/self below 60% with a restoration spell; self-buffs when hurt or engaged, once per combat (engine memory).
+- ✅ AOE discipline: region spells (cone/fan/pulse/aura/blast/ray) require a 2+ enemy cluster before casting.
+- ⏳ Summon spells: classified (`summon`), execution pending live verification.
 
 ### M4 — Condition & status behaviors
 - Map Crucible statuses to behavior: stunned/staggered → restricted action selection (already reflected in costs), prone → stand first, exposed → prefer retreat, enraged → refuse retreat, incapacitated/dead → skip (done).
