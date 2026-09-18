@@ -49,10 +49,10 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Flanking-aware target selection: prefer enemies whose Flanked stage would rise (`token.getFlankingAgainst`), penalize enemies allies already engage.
 - ✅ Use `escape` before kiting/retreating so leaving engagement does not provoke strikes.
 
-### M2 — Morale & retreats *(closes the "nobody flees" gap)*
-- Per-combatant morale 0–100 persisted in combat flags; events: damage taken, ally death, leader death, outnumbered, round escalation (Crucible's own morale escalates after round 6 — read it).
-- Thresholds: waver → defensive posture; rout → flee toward the scene edge/away from threats using `escape` + movement; surrender option (configurable, off by default).
-- Morale immunity + starting morale per actor; morale reset per combat.
+### M2 — Morale & retreats ✅ shipped in 0.3.0 *(closes the "nobody flees" gap)*
+- ✅ Per-combatant morale 0–100 persisted in actor flags keyed to the combat id; events: damage taken (scaled by fraction of pool lost), ally death, local outnumbering, quiet-round recovery.
+- ✅ Thresholds with hysteresis: waver → defensive posture (refuses to advance); rout → escape + flee away from the nearest threat, refuses to attack; rallying requires real recovery.
+- ✅ Starting-morale override + morale immunity per actor (`melting-pot.morale`, `melting-pot.moraleImmune`); world toggle in settings.
 
 ### M3 — Spell & support AI v2
 - Friendly-fire avoidance for region/AOE spells (count allies in region targets before casting).
