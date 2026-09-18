@@ -44,10 +44,10 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 
 ## Milestones
 
-### M1 — Engagement play (reactions, flanking, disengage)
-- Hook token movement: when a hostile leaves an automated actor's engagement, spend its Reaction on `reactiveStrike` (roll via the same action pipeline).
-- Flanking-aware engage cells: prefer cells that contribute to flanking (`token.engagement` / flanked computation) for melee profiles.
-- Use `escape`/`disengage` semantics when retreating (M2 dependency).
+### M1 — Engagement play (reactions, flanking, disengage) ✅ shipped in 0.2.x
+- ✅ Hook token movement: when a hostile leaves an automated actor's engagement, spend its Reaction on `reactiveStrike` (roll via the same action pipeline). Positions tracked from update deltas with turn-boundary baseline seeding.
+- ✅ Flanking-aware target selection: prefer enemies whose Flanked stage would rise (`token.getFlankingAgainst`), penalize enemies allies already engage.
+- ✅ Use `escape` before kiting/retreating so leaving engagement does not provoke strikes.
 
 ### M2 — Morale & retreats *(closes the "nobody flees" gap)*
 - Per-combatant morale 0–100 persisted in combat flags; events: damage taken, ally death, leader death, outnumbered, round escalation (Crucible's own morale escalates after round 6 — read it).

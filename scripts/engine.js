@@ -51,6 +51,7 @@ function _enqueue(label, fn) {
 /* -------------------------------------------- */
 
 async function maybeAutomateTurn(combat, source) {
+  debug(`trigger ${source}: combatant=${combat?.combatant?.name ?? "none"} enabled=${getSetting(SETTINGS.ENABLE)} paused=${game.paused}`);
   if ( !getSetting(SETTINGS.ENABLE) ) return;
   if ( !game.user.isGM || game.paused ) return;
 

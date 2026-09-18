@@ -25,9 +25,18 @@ const _strikeLocks = new Set();
 let _reactionChain = Promise.resolve();
 
 export function registerReactionHooks() {
-  Hooks.on("updateToken", (doc) => {
-    const chain = _onTokenMoved(doc);
+  Hooks.on("updateToken", (doc, change) => {
+    const chain = _onTokenMoved(doc, change);
     _reactionChain = _reactionChain.then(() => chain).catch(() => {});
+  });
+  // Seed missing baselines at every turn boundary — covers joining a combat that is
+  // already running (combatStart does not re-fire for clients that reload mid-combat)
+  Hooks.on("updateCombat", (combat) => {
+    if ( combat?.started !== true ) return;
+    for ( const c of combat.combatants ) {
+      const t = c.token;
+      if ( t && !lastPositions.has(t.id) ) lastPositions.set(t.id, {x: t.x, y: t.y});
+    }
   });
   Hooks.on("deleteToken", (doc) => lastPositions.delete(doc.id));
   Hooks.on("deleteCombat", () => lastPositions.clear());
@@ -38,15 +47,19 @@ function engagementReachFeet(actor) {
   return Number.isFinite(reach) ? Math.max(reach, 1) : 5;
 }
 
-async function _onTokenMoved(doc) {
+async function _onTokenMoved(doc, change) {
   if ( !getSetting(SETTINGS.ENABLE) || !game.user.isGM ) return;
-  if ( game.combat?.started !== true ) {
-    lastPositions.set(doc.id, {x: doc.x, y: doc.y});
-    return;
-  }
+  // Track positions from the change deltas — the live document may already reflect
+  // later updates by the time this handler runs
   const previous = lastPositions.get(doc.id);
-  lastPositions.set(doc.id, {x: doc.x, y: doc.y});
-  if ( !previous || ((previous.x === doc.x) && (previous.y === doc.y)) ) return;
+  const next = {
+    x: Number.isFinite(change?.x) ? change.x : (previous?.x ?? doc.x),
+    y: Number.isFinite(change?.y) ? change.y : (previous?.y ?? doc.y)
+  };
+  lastPositions.set(doc.id, next);
+  if ( game.combat?.started !== true ) return;
+  debug(`movement: ${doc.name ?? doc.id} (${previous?.x},${previous?.y}) → (${next.x},${next.y})`);
+  if ( !previous || ((previous.x === next.x) && (previous.y === next.y)) ) return;
 
   const mover = doc.actor;
   if ( !mover || compat.isDead(mover) ) return;
@@ -61,7 +74,7 @@ async function _onTokenMoved(doc) {
 
     const reach = engagementReachFeet(watcher);
     const wasEngaged = compat.distanceFeetFromPoint(watcherDoc, previous) <= reach;
-    const isEngaged = compat.distanceFeet(watcherDoc, doc) <= reach;
+    const isEngaged = compat.distanceFeetFromPoint(watcherDoc, next) <= reach;
     if ( !wasEngaged || isEngaged ) continue;
 
     await _attemptReactiveStrike(watcher, watcherDoc, mover);
