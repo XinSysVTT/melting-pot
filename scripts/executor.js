@@ -24,7 +24,7 @@ export async function executePlan(actor, plan, {tokenDocument} = {}) {
   }
 
   // Crucible applies costs/effects on message confirmation — confirm what we just created
-  const pending = compat.pendingActionMessage();
+  const pending = compat.latestActionMessage(actor) ?? compat.pendingActionMessage();
   if ( pending ) {
     debug("executor: confirming message", pending.id);
     await compat.confirmActionMessage(pending);

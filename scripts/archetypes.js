@@ -18,6 +18,7 @@ export const ARCHETYPES = {
     standoffPct: 0,        // stay in engagement
     finishWeight: 40,      // bonus for finishing wounded enemies
     distanceWeight: 3,     // penalty per foot of distance to target
+    flankWeight: 12,       // bonus per Flanked stage the target would suffer
     defendBias: 0.3        // willingness to end the turn defending
   },
   skirmisher: {
@@ -27,6 +28,7 @@ export const ARCHETYPES = {
     standoffPct: 0,
     finishWeight: 60,
     distanceWeight: 2,
+    flankWeight: 20,
     defendBias: 0.4
   },
   artillery: {
@@ -36,6 +38,7 @@ export const ARCHETYPES = {
     standoffPct: 0.7,      // hold at ~70% of weapon range
     finishWeight: 20,
     distanceWeight: 2,
+    flankWeight: 6,
     defendBias: 0.3
   },
   guardian: {
@@ -45,6 +48,7 @@ export const ARCHETYPES = {
     standoffPct: 0,
     finishWeight: 10,
     distanceWeight: 4,
+    flankWeight: 4,
     defendBias: 0.7
   }
 };

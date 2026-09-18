@@ -45,6 +45,7 @@ export function snapshot(actor) {
     const entry = {
       actor: other,
       tokenDocument: doc,
+      token: placeable, // placeable reference for engagement/flanking queries
       disposition,
       distanceFeet: compat.distanceFeet(tokenDocument, doc),
       healthPct: compat.healthFraction(other),

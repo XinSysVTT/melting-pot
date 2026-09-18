@@ -104,6 +104,17 @@ export function distanceFeet(tokenA, tokenB) {
   } catch (err) { /* fall through to manual measurement */ }
   const a = tokenA.center ?? tokenA.object?.center;
   const b = tokenB.center ?? tokenB.object?.center;
+  return pointDistanceFeet(a, b);
+}
+
+/** Feet between a pixel point and a token (for pre-move position comparisons). */
+export function distanceFeetFromPoint(token, point) {
+  const center = token?.center ?? token?.object?.center ?? {x: token?.x ?? 0, y: token?.y ?? 0};
+  return pointDistanceFeet(center, point);
+}
+
+function pointDistanceFeet(a, b) {
+  if ( !a || !b ) return Infinity;
   const px = Math.hypot(a.x - b.x, a.y - b.y);
   const grid = canvas?.grid;
   if ( grid?.measureDistance ) return grid.measureDistance(a, b);
@@ -248,6 +259,18 @@ export async function confirmActionMessage(message) {
 /** The newest unconfirmed Crucible action message, or null. */
 export function pendingActionMessage() {
   return [...game.messages].reverse().find(m => m.flags?.crucible?.action && !m.flags.crucible?.confirmed) ?? null;
+}
+
+/**
+ * The chat message created by this actor's most recent action, via the system's own
+ * action history (flags.crucible.actionHistory[0].messageId) — precise attribution
+ * even when several actions are in flight. Falls back to null for transient actors.
+ */
+export function latestActionMessage(actor) {
+  const messageId = actor?.flags?.crucible?.actionHistory?.[0]?.messageId;
+  if ( !messageId ) return null;
+  const message = game.messages.get(messageId);
+  return (message && !message.flags?.crucible?.confirmed) ? message : null;
 }
 
 /* -------------------------------------------- */

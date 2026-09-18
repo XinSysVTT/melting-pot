@@ -140,6 +140,16 @@ async function runTurn(actor, combatant) {
     if ( !plan ) break;
 
     if ( plan.type === "move" ) {
+      // Retreating creatures escape first so leaving engagement does not provoke
+      // reactive strikes from the creatures they are fleeing
+      if ( (plan.reason === "kite") || (plan.reason === "flee") ) {
+        const escape = compat.actions(actor)?.escape;
+        if ( escape && !rejected.has("escape") && compat.isAffordable(escape, actor) ) {
+          const outcome = await executePlan(actor, {type: "filler", actionId: "escape"}, {tokenDocument});
+          if ( outcome?.rejected ) rejected.add("escape");
+          else actionsTaken++;
+        }
+      }
       const result = await moveTowards(snap, plan, budgetFeet);
       if ( result.moved <= 0 ) {
         debug(`movement produced no progress (${result.reason}); ending move phase.`);
