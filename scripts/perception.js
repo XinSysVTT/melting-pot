@@ -56,5 +56,5 @@ export function snapshot(actor) {
     else if ( disposition === D.FRIENDLY ) allies.push(entry);
   }
 
-  return {self: tokenDocument, selfToken: token, selfCell, enemies, allies};
+  return {self: tokenDocument, selfToken: token, selfCell, selfHealthPct: compat.healthFraction(actor), enemies, allies};
 }

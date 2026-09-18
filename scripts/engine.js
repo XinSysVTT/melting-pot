@@ -23,6 +23,16 @@ let _boundaryChain = Promise.resolve();
 /** Duplicate-execution locks keyed by combat:combatant:round:turn. */
 const _activeTurns = new Set();
 
+/** Per-combat decision memory (buffs already raised, summons placed, …). */
+let _combatMemory = {combatId: null, buffsUsed: new Set()};
+
+function combatMemory(combat) {
+  if ( _combatMemory.combatId !== combat?.id ) {
+    _combatMemory = {combatId: combat?.id ?? null, buffsUsed: new Set()};
+  }
+  return _combatMemory;
+}
+
 /** Safety cap on decisions per turn (also guards against zero-cost action loops). */
 const MAX_STEPS_PER_TURN = 10;
 
@@ -139,7 +149,7 @@ async function runTurn(actor, combatant) {
     if ( !snap ) break;
 
     const moraleState = stateFor(actor);
-    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState});
+    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory: combatMemory(combat)});
     if ( !plan ) break;
 
     if ( plan.type === "move" || plan.type === "flee" ) {

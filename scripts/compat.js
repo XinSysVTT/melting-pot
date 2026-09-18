@@ -202,13 +202,23 @@ export function spellActions(actor) {
   if ( !SpellAction || !grimoire?.iconicSpells ) return [];
   // Component references may be lowercase id strings or resolved config objects with .id
   const part = (v) => (typeof v === "string" ? v : (v?.id ?? "none")).toLowerCase();
+  const composed = SpellAction.COMPOSITION_STATES?.COMPOSED ?? "composed";
   const actions = [];
   for ( const spell of grimoire.iconicSpells ) {
     if ( spell.system?.isKnown === false ) continue;
     for ( const a of spell.system?.actions ?? [] ) {
-      const id = `spell.${part(a.rune)}.${part(a.gesture)}.${part(a.inflection)}`;
+      const rune = part(a.rune);
+      const gesture = part(a.gesture);
+      const inflection = part(a.inflection);
+      const id = `spell.${rune}.${gesture}.${inflection}`;
       try {
-        actions.push(SpellAction.fromId(id, {actor}));
+        // Construct with the spell's own action data — fromId alone under-configures
+        // (no healing flag, wrong target/cost). Each action carries its mpKind.
+        const data = { ...a, id, rune, gesture, inflection, composition: composed, tags: [...(a.tags ?? []), "spell", "iconicSpell"] };
+        const action = new SpellAction(data, { actor });
+        const isHeal = a.damage?.restoration === true;
+        action.mpKind = isHeal ? "heal" : spellKind(action);
+        actions.push(action);
       } catch (err) {
         console.warn(`[melting-pot] could not build spell action ${id}:`, err);
       }
@@ -259,6 +269,29 @@ export async function confirmActionMessage(message) {
 /** The newest unconfirmed Crucible action message, or null. */
 export function pendingActionMessage() {
   return [...game.messages].reverse().find(m => m.flags?.crucible?.action && !m.flags.crucible?.confirmed) ?? null;
+}
+
+/**
+ * Classify an action's delivery kind for the decision engine:
+ * attack (offensive), heal (restoration), buff (self-targeted), region (AOE placement),
+ * summon, or other.
+ */
+export function spellKind(action) {
+  if ( action?.mpKind ) return action.mpKind;
+  if ( !action ) return "other";
+  if ( action.target?.type === "summon" || action.summon?.actorUuid ) return "summon";
+  const usage = action.usage ?? {};
+  if ( usage.restoration || action.damage?.restoration === true ) return "heal";
+  const targetCfg = globalThis.SYSTEM?.ACTION?.TARGET_TYPES?.[action.target?.type];
+  if ( targetCfg?.region ) return "region";
+  if ( action.target?.type === "self" ) return "buff";
+  if ( usage.isAttack ) return "attack";
+  return "other";
+}
+
+/** Is this action's delivery an AOE region (cone, fan, pulse, aura, blast, ray…)? */
+export function isRegionAction(action) {
+  return spellKind(action) === "region";
 }
 
 /**

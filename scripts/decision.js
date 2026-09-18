@@ -61,13 +61,28 @@ export function decide(actor, snap, ctx) {
 
   const standoff = profile.prefersRanged ? standoffRange(actor, profile) : 0;
 
+  // Support casting comes before offense: heal a badly wounded ally (or self),
+  // or raise a self-buff when hurt or engaged. Each buff once per combat.
+  const support = supportPlan(actor, snap, ap, ctx);
+  if ( support ) return support;
+
   // Collect affordable attack actions that are actually usable at the current distance.
   // Registry actions (weapons, talents) plus constructed "spell.*" actions for known spells.
   const attacks = [
     ...Object.values(compat.actions(actor) ?? {}),
     ...compat.spellActions(actor)
   ].filter(a => compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && !rejected.has(a.id) && compat.isAffordable(a, actor));
-  const chosen = attacks.length ? chooseAttack(attacks, target, actor) : null;
+
+  // AOE discipline: region spells want a cluster — require at least two enemies in the
+  // effect area, otherwise the focus cost is wasted on a single victim
+  const clustered = attacks.filter(a => {
+    if ( compat.spellKind(a) !== "region" ) return true;
+    const radius = Number.isFinite(a.target?.size) ? a.target.size : 15;
+    const near = enemies.filter(e => Math.abs(e.distanceFeet - target.distanceFeet) <= radius).length;
+    return near >= 2;
+  });
+
+  const chosen = clustered.length ? chooseAttack(clustered, target, actor) : null;
 
   // Ranged profiles keep their distance: when an enemy closes inside half the
   // preferred standoff, kite away before attacking (once movement budget remains)
@@ -147,4 +162,50 @@ function fillerPlan(actor, ap, profile, rejected) {
   }
   debug("decision: end turn (no useful action)");
   return null;
+}
+
+/**
+ * Support casting: restoration for a wounded ally (or self), then self-buffs.
+ * Returns an attack-shaped plan (the executor pipeline is identical) or null.
+ * Priority: heal a critical ally → heal self → buff self when hurt or engaged.
+ */
+function supportPlan(actor, snap, ap, ctx) {
+  const memory = ctx.memory;
+  const spells = compat.spellActions(actor);
+  if ( !spells.length ) return null;
+
+  const healSpells = spells.filter(s => (compat.spellKind(s) === "heal") && !rejectedOrUsed(s.id, ctx) && compat.isAffordable(s, actor));
+  if ( healSpells.length ) {
+    const wounded = [
+      ...(snap.allies ?? []),
+      ...(snap.selfHealthPct < 0.6 ? [{actor, healthPct: snap.selfHealthPct, tokenDocument: snap.self, distanceFeet: 0}] : [])
+    ].filter(a => (a.healthPct < 0.6) && !a.incapacitated)
+     .sort((a, b) => a.healthPct - b.healthPct)[0];
+    if ( wounded ) {
+      const heal = healSpells.sort((a, b) => (b.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
+      debug("decision: support heal →", wounded.actor?.name ?? "self", `(${Math.round(wounded.healthPct * 100)}%)`);
+      return {type: "attack", actionId: heal.id, target: wounded};
+    }
+  }
+
+  const buffSpells = spells.filter(s => {
+    if ( compat.spellKind(s) !== "buff" ) return false;
+    if ( memory?.buffsUsed?.has(`${actor.id}:${s.id}`) ) return false;
+    return !rejectedOrUsed(s.id, ctx) && compat.isAffordable(s, actor);
+  });
+  if ( buffSpells.length ) {
+    const engaged = snap.enemies.some(e => e.distanceFeet <= (compat.gridInfo().distance * 3));
+    const hurt = snap.selfHealthPct < 0.75;
+    if ( engaged || hurt ) {
+      const buff = buffSpells[0];
+      debug("decision: support buff", buff.id);
+      memory?.buffsUsed?.add(`${actor.id}:${buff.id}`);
+      return {type: "attack", actionId: buff.id, target: null};
+    }
+  }
+  return null;
+}
+
+function rejectedOrUsed(actionId, ctx) {
+  return (ctx.rejected?.has(actionId)) ?? false;
 }
