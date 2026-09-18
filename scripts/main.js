@@ -7,6 +7,7 @@ import {MODULE_ID} from "./settings.js";
 import {registerSettings} from "./settings.js";
 import {registerEngineHooks} from "./engine.js";
 import {registerReactionHooks} from "./reaction.js";
+import {registerMoraleHooks} from "./morale.js";
 import {registerUIHooks} from "./ui.js";
 import {isCrucible} from "./compat.js";
 import {log, warn} from "./logger.js";
@@ -15,6 +16,7 @@ Hooks.once("init", () => {
   registerSettings();
   registerEngineHooks();
   registerReactionHooks();
+  registerMoraleHooks();
   registerUIHooks();
   log(`initialising (module ${MODULE_ID})`);
 });

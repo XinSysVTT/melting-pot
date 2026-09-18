@@ -38,9 +38,11 @@ export async function moveTowards(snap, plan, budgetFeet) {
     return {moved: 0, reason: "in-standoff"};
   }
 
-  const goalCell = plan.profile.prefersRanged
-    ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self)
-    : engageCell(selfCell, targetCell, snap.self);
+  const goalCell = plan.reason === "flee"
+    ? fleeCell(snap, plan, size, distance, budgetFeet)
+    : plan.profile.prefersRanged
+      ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self)
+      : engageCell(selfCell, targetCell, snap.self);
 
   if ( !goalCell || sameCell(goalCell, selfCell) ) {
     debug(`movement: no goal (goal=${JSON.stringify(goalCell)}, self=${JSON.stringify(selfCell)}, target=${JSON.stringify(targetCell)})`);
@@ -88,6 +90,31 @@ function engageCell(selfCell, targetCell, selfDoc) {
     return cell;
   }
   return null;
+}
+
+/**
+ * Fleeing: run directly away from the nearest threat for as far as the budget
+ * allows, staying inside the scene bounds.
+ */
+function fleeCell(snap, plan, size, distance, budgetFeet) {
+  const selfDoc = snap.self;
+  const selfCenter = tokenCenter(selfDoc);
+  const threatCenter = tokenCenter(plan.target.tokenDocument);
+  const dx = selfCenter.x - threatCenter.x;
+  const dy = selfCenter.y - threatCenter.y;
+  const magnitude = Math.hypot(dx, dy) || 1;
+  const budgetPx = budgetFeet * (size / distance);
+  const bounds = compat.gridBounds();
+  const margin = size;
+  let destination = {
+    x: selfCenter.x + (dx / magnitude) * budgetPx,
+    y: selfCenter.y + (dy / magnitude) * budgetPx
+  };
+  if ( bounds ) {
+    destination.x = Math.min(Math.max(destination.x, bounds.minX + margin), bounds.maxX - margin);
+    destination.y = Math.min(Math.max(destination.y, bounds.minY + margin), bounds.maxY - margin);
+  }
+  return nearestFreeCell(pointToCell(destination, size), selfDoc);
 }
 
 /**

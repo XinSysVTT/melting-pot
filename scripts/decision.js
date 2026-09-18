@@ -12,6 +12,7 @@
 import * as compat from "./compat.js";
 import {pickTarget} from "./targeting.js";
 import {resolveArchetype} from "./archetypes.js";
+import {DISPOSITIONS} from "./morale.js";
 import {debug} from "./logger.js";
 
 /** Universal actions the MVP deliberately never invokes. */
@@ -37,8 +38,20 @@ export function decide(actor, snap, ctx) {
   const profile = resolveArchetype(actor);
   const ap = compat.actionPoints(actor).value;
   const rejected = ctx.rejected ?? new Set();
+  const morale = ctx.morale ?? null;
 
   const enemies = snap.enemies.filter(e => !e.incapacitated);
+
+  // Routing: drop everything and run from the nearest threat
+  if ( morale?.disposition === DISPOSITIONS.ROUTING ) {
+    const nearest = enemies.slice().sort((a, b) => a.distanceFeet - b.distanceFeet)[0];
+    if ( nearest ) {
+      debug("decision: routing — flee");
+      return {type: "flee", target: nearest, profile, reason: "flee"};
+    }
+    // nobody left to fear — fall through to normal behavior
+  }
+
   if ( !enemies.length ) {
     return fillerPlan(actor, ap, profile, rejected);
   }
@@ -64,8 +77,10 @@ export function decide(actor, snap, ctx) {
     return {type: "attack", actionId: chosen.id, target};
   }
 
-  // Nothing attackable in range (or kiting): move if budget allows
-  if ( ctx.budgetFeet > 0 ) {
+  // Nothing attackable in range (or kiting): move if budget allows.
+  // A wavering combatant refuses to advance toward the enemy — it only retreats.
+  const advancing = morale?.disposition !== DISPOSITIONS.WAVERING;
+  if ( ctx.budgetFeet > 0 && (tooClose || advancing) ) {
     debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${ctx.budgetFeet}ft)`);
     return {
       type: "move",

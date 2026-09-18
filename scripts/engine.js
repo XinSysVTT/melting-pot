@@ -14,6 +14,7 @@ import {snapshot} from "./perception.js";
 import {decide} from "./decision.js";
 import {executePlan} from "./executor.js";
 import {moveTowards} from "./movement.js";
+import {stateFor} from "./morale.js";
 import {delay} from "./utils.js";
 
 /** Serialized combat-boundary work: every hook handler queues here. */
@@ -137,10 +138,11 @@ async function runTurn(actor, combatant) {
     const snap = snapshot(actor);
     if ( !snap ) break;
 
-    const plan = decide(actor, snap, {budgetFeet, rejected});
+    const moraleState = stateFor(actor);
+    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState});
     if ( !plan ) break;
 
-    if ( plan.type === "move" ) {
+    if ( plan.type === "move" || plan.type === "flee" ) {
       // Retreating creatures escape first so leaving engagement does not provoke
       // reactive strikes from the creatures they are fleeing
       if ( (plan.reason === "kite") || (plan.reason === "flee") ) {

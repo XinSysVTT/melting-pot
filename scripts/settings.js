@@ -11,6 +11,7 @@ export const SETTINGS = {
   PAUSE_ON_ERROR: "pauseOnError",
   ANNOUNCE: "announceTurns",
   DEFAULT_ARCHETYPE: "defaultArchetype",
+  MORALE: "morale",
   DEBUG: "debug"
 };
 
@@ -58,6 +59,15 @@ export function registerSettings() {
     hint: "SETTINGS.AnnounceTurnsHint",
     scope: "world",
     config: true,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.MORALE, {
+    name: "Morale & Retreats",
+    hint: "Combatants lose nerve when wounded, when allies die, or when outnumbered. Wavering combatants hold ground; routing ones drop everything and flee.",
+    scope: "world",
+    config: false, // toggled from the control panel
     type: Boolean,
     default: true
   });
