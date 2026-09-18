@@ -1,0 +1,91 @@
+# Melting Pot — Roadmap
+
+Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-combat-automation`, ~22.5k lines), mapped onto Crucible's rules instead of copied. This document states what exists today, what the reference module does, and the milestone plan.
+
+## What Melting Pot does today (v0.1.x, ~1.4k lines)
+
+- **Turn engine** — combat hook triggers (`combatStart`/`combatRound`/`combatTurnChange`) serialized through one promise chain; duplicate-turn locks; per-turn hard timeout; optional auto-pause on error; pacing delay between actions plus walk-time pause after movement.
+- **Opt-in model** — world master switch + per-actor `flags.melting-pot.auto`; skips combatants while an owning player is actively connected; GM-client only.
+- **Perception** — allegiance from Crucible's own disposition rules; distances (scene grid aware); health fractions incl. reserve-resource actors (heroes / Important adversaries); incapacitation & death.
+- **Decision loop** — spends Action Points step by step: builds an attack pool from the prepared action registry **plus** composed spell actions (`spell.<rune>.<gesture>.<inflection>`), filters by affordability / range-fit / per-turn rejections, prefers melee in engagement and ranged at distance, breaks cost ties toward bigger hits, defends as filler.
+- **Behavior profiles** — brute / skirmisher / artillery / guardian; auto-inference from equipped ranged weapons **and** attack spells; per-actor override flag. Artillery holds ~70% of its longest attack reach and kites once per turn when an enemy closes inside half that distance.
+- **Movement** — per-turn stride budget (6 strides × actor stride), v14 pathfinding `TokenDocument#move`, engagement-aware goal cells, **spacing** (cells adjacent to other creatures count as occupied — no stacking), artillery standoff + retreat, walk-time pacing.
+- **Execution** — `actor.useAction(id, {dialog: false})` with `usage.forcedTargets` injection; confirms the action's chat message (Crucible applies costs on confirmation); rejection-aware (e.g. "requires 2 free hands" → try next best).
+- **Safety** — "action spent no AP → abort turn" guard; timeout; GM-only.
+- **UI** — robot button on token controls → GM panel (master switch, debug, per-actor opt-in, profile override).
+- **Architecture** — all Crucible API access isolated in `scripts/compat.js` (system is pre-1.0); console debug trace.
+
+## Reference module (5e) vs Melting Pot
+
+Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to Crucible
+
+| 5e module feature | Status | Crucible-native plan |
+|---|---|---|
+| Automated turns: move / target / attack / cast | ✅ | — |
+| Action economy (multiattack, bonus actions) | 🟡 | No multiattack in Crucible — repeated strikes while AP remain (works); talent-combo sequences later |
+| Reactions / opportunity attacks | ❌ | M1: `reactiveStrike` when a hostile leaves engagement |
+| Legendary / lair actions | ➖ | M8: Important-adversary bosses (heroism, reserve pools, extra action ranks) |
+| Morale & retreats | ❌ | M2: 0–100 morale, event-driven; withdraw / flee / surrender |
+| Condition-driven behavior (frightened, restrained…) | ❌ | M4: map Crucible statuses (stunned, staggered, prone, exposed, enraged…) |
+| Spell AI (slots, friendly-fire, AOE minimums) | 🟡 | M3: focus conservation, friendly-fire avoidance, healing/buff/self spells, summons |
+| Movement: dash, doors, terrain, elevation, flanking | 🟡 | M1: flanking positions; M5: doors, difficult terrain (pathfinding costs), elevation |
+| Cover-aware pathing | ❌ | M5 (only if Crucible rules express cover) |
+| Target persistence / grudge memory / damage ledger | ❌ | M5: per-combat flags |
+| Shared target memory / AOE threat memory | ❌ | M5 |
+| Snapshot & undo NPC block | ❌ | M6 |
+| Lethal-blow confirmation | ❌ | M6: whisper + pause before a killing blow |
+| Per-turn action caps / enable-by-default | 🟡 | M6: settings |
+| Per-NPC sheet tab (archetype, priorities, morale, spell overrides) | ❌ | M6 (panel exists; sheet tab + richer flags) |
+| Combat dialogue (speech bubbles, anti-spam, languages) | ❌ | M7 (world has `mouse-speech-bubble` installed) |
+| Debrief / damage MVP / turn spotlight | ❌ | M7 |
+| Public API + AI trace (ring buffer, export) | 🟡 | M7: `game.modules.get("melting-pot").api`, trace buffer + `.jsonl` export |
+| Keybindings (toggle, force-automate, open config) | ❌ | M6 |
+| Archetype inference with confidence + "why" | 🟡 | M7: use taxonomy/archetype items, threat rank; emit reasoning |
+
+## Milestones
+
+### M1 — Engagement play (reactions, flanking, disengage)
+- Hook token movement: when a hostile leaves an automated actor's engagement, spend its Reaction on `reactiveStrike` (roll via the same action pipeline).
+- Flanking-aware engage cells: prefer cells that contribute to flanking (`token.engagement` / flanked computation) for melee profiles.
+- Use `escape`/`disengage` semantics when retreating (M2 dependency).
+
+### M2 — Morale & retreats *(closes the "nobody flees" gap)*
+- Per-combatant morale 0–100 persisted in combat flags; events: damage taken, ally death, leader death, outnumbered, round escalation (Crucible's own morale escalates after round 6 — read it).
+- Thresholds: waver → defensive posture; rout → flee toward the scene edge/away from threats using `escape` + movement; surrender option (configurable, off by default).
+- Morale immunity + starting morale per actor; morale reset per combat.
+
+### M3 — Spell & support AI v2
+- Friendly-fire avoidance for region/AOE spells (count allies in region targets before casting).
+- Support casting: healing/restoration for wounded allies (e.g. Lifebloom, Revive), self-buffs (Invisibility, Protective Mirage) when wounded or engaged, focus conservation thresholds.
+- Summon spells (Crucible `target.type: "summon"`) — place summons as combatants.
+
+### M4 — Condition & status behaviors
+- Map Crucible statuses to behavior: stunned/staggered → restricted action selection (already reflected in costs), prone → stand first, exposed → prefer retreat, enraged → refuse retreat, incapacitated/dead → skip (done).
+- Resource-aware: spend Focus before Heroism; reserve-pool awareness for heroes/Important adversaries.
+
+### M5 — Memory & tactics
+- Damage ledger (who hurt me) → grudge-weighted targeting; target persistence across turns; last-known-position for hidden/invisible targets; shared target memory (avoid whole team piling on one target); AOE threat zones (avoid standing in telegraphed regions — Crucible actions create Regions).
+
+### M6 — Safety, configuration & UX
+- Snapshot at first automated turn of an NPC block + Undo button on the tracker (restore positions/HP/resources).
+- Lethal-blow confirmation: pause + whisper before a blow that would drop an actor to 0.
+- Settings: enable-by-default, per-turn action cap, pacing profiles.
+- Per-actor config dialog: priority targets (always/never by name), starting morale/morale immunity, spell overrides, multi-step action sequences (talent combos).
+- Keybindings: toggle automation, force-automate current turn, open config.
+
+### M7 — Cinematic & observability
+- Combat dialogue: speech bubbles (integrate `mouse-speech-bubble`), phrase registry with anti-spam, combat-only mode.
+- Post-combat debrief: damage MVP, kills, HP swings — GM whisper; optional turn spotlight card.
+- Public API: `api.setAutomationActive`, `api.forceAutomateTurn`, `api.trace.{summary,last,download}` (`.jsonl` export).
+- Archetype inference v2 with confidence + human-readable "why this profile".
+
+### M8 — Bosses, groups & summons
+- Important adversaries: reserve pools (wounds/madness), Heroism spending, extra action ranks.
+- Group actors (`type: "group"`) — automate member tokens.
+- Summon control: owned summons act on the summoner's turn or as separate combatants.
+
+## Architectural notes
+
+- `decision.js` will be refactored toward the reference's pattern: one `BehaviorContext` built per turn (perception + memory + conditions), then pure scoring functions — keeps decision logic testable as features stack.
+- `settings.js` will outgrow the simple panel → tabbed config application (like the reference) around M6.
+- Everything Crucible-touching stays in `compat.js`; the system is pre-1.0.
