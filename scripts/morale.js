@@ -50,7 +50,7 @@ export function stateFor(actor) {
   if ( !moraleEnabled() || !actor || isImmune(actor) ) return null;
   const combat = game.combat;
   if ( combat?.started !== true ) return null;
-  const stored = actor.getFlag(MODULE_ID, "morale");
+  const stored = actor.getFlag(MODULE_ID, "moraleState");
   const valid = stored && (stored.combatId === combat.id);
   if ( !valid ) return {level: startingMorale(actor), disposition: DISPOSITIONS.STEADY};
   return {level: stored.level, disposition: stored.disposition ?? dispositionFor(stored.level)};
@@ -87,7 +87,7 @@ async function adjust(actor, delta, reason) {
   const current = stateFor(actor) ?? {level: startingMorale(actor), disposition: DISPOSITIONS.STEADY};
   const level = Math.min(Math.max(current.level + delta, 0), 100);
   const after = transitionDisposition(current.disposition, level);
-  await actor.setFlag(MODULE_ID, "morale", {combatId: combat.id, level, disposition: after});
+  await actor.setFlag(MODULE_ID, "moraleState", {combatId: combat.id, level, disposition: after});
   if ( current.disposition !== after ) {
     debug(`morale: ${actor.name} ${current.disposition} → ${after} (${level}, ${reason})`);
   } else {
