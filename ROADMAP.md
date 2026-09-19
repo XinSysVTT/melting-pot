@@ -84,10 +84,10 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Public API: `game.modules.get("melting-pot").api` — `setAutomationActive`, `isAutomationActive`, `forceAutomateTurn`, `undoBlock`, `openPanel`, `trace.{summary,last,download}` (200-turn ring buffer, .jsonl export).
 - ⏳ Archetype inference with confidence + "why this profile" — deferred (inference stays simple).
 
-### M8 — Bosses, groups & summons
-- Important adversaries: reserve pools (wounds/madness), Heroism spending, extra action ranks.
-- Group actors (`type: "group"`) — automate member tokens.
-- Summon control: owned summons act on the summoner's turn or as separate combatants.
+### M8 — Bosses, groups & summons ✅ shipped in 0.7.0 (with deferrals)
+- ✅ Boss behavior: elite/boss ranks and Important adversaries prefer Heroism-fueled actions; reserve-pool actors (heroes, Important) lose nerve from wounds instead of stamina health.
+- ✅ Group actors: safely skipped by automation and perception (no crashes; member-level automation deferred until the system's group-combatant workflow is clearer).
+- ⏳ Summons: the classified `summon` path is dormant — Crucible 0.10.2 ships no iconic summon spells to test with. Will light up when system content exists.
 
 ## Architectural notes
 
