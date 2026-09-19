@@ -64,8 +64,11 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - Map Crucible statuses to behavior: stunned/staggered → restricted action selection (already reflected in costs), prone → stand first, exposed → prefer retreat, enraged → refuse retreat, incapacitated/dead → skip (done).
 - Resource-aware: spend Focus before Heroism; reserve-pool awareness for heroes/Important adversaries.
 
-### M5 — Memory & tactics
-- Damage ledger (who hurt me) → grudge-weighted targeting; target persistence across turns; last-known-position for hidden/invisible targets; shared target memory (avoid whole team piling on one target); AOE threat zones (avoid standing in telegraphed regions — Crucible actions create Regions).
+### M5 — Memory & tactics ✅ shipped in 0.4.0
+- ✅ Damage ledger with attacker attribution (from recent Crucible action messages) → grudge-weighted targeting.
+- ✅ Target persistence: last turn's target gets a stability bonus (no flip-flopping).
+- ✅ Shared target memory: per-round record of allied target choices, penalizing dog-piling.
+- ⏳ Last-known-position for hidden targets (needs detection queries) and AOE threat-zone avoidance (regions lack actor attribution in 0.10.2) — deferred until the system exposes more.
 
 ### M6 — Safety, configuration & UX
 - Snapshot at first automated turn of an NPC block + Undo button on the tracker (restore positions/HP/resources).
