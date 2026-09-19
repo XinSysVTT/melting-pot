@@ -126,21 +126,26 @@ export function registerMoraleHooks() {
   });
 }
 
-/** Track pool deltas per actor; large relative losses hit morale hardest. */
+/** Track pool deltas per actor; large relative losses hit morale hardest.
+ * Reserve-pool actors (heroes, Important adversaries) measure damage in wounds —
+ * losing health is just losing stamina, not nerve. */
 async function _trackDamage(actor) {
   if ( !actor?.resources ) return;
+  const reserve = actor.system?.usesReserveResources === true;
   const res = actor.resources;
   const key = actor.id;
   const previous = lastHealth.get(key);
-  const snapshot = {value: res.health?.value ?? 0, max: res.health?.max ?? 0};
+  const snapshot = reserve
+    ? {value: res.wounds?.value ?? 0, max: res.wounds?.max ?? 0}
+    : {value: res.health?.value ?? 0, max: res.health?.max ?? 0};
   lastHealth.set(key, snapshot);
   if ( !previous ) return;
-  const lost = previous.value - snapshot.value;
+  const lost = snapshot.value - previous.value;
   if ( lost <= 0 ) return;
   const poolMax = snapshot.max || previous.max;
   const fraction = poolMax > 0 ? Math.min(lost / poolMax, 1) : 0;
   const delta = -Math.round(10 + 25 * fraction);
-  await adjust(actor, delta, `took ${lost} damage`);
+  await adjust(actor, delta, `took ${lost} ${reserve ? "wounds" : "damage"}`);
 }
 
 /** Ally deaths shake everyone on the same side. */

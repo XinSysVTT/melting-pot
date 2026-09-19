@@ -40,6 +40,7 @@ export function snapshot(actor) {
     const doc = placeable.document ?? placeable;
     const other = doc.actor;
     if ( !other || (other === actor) ) continue;
+    if ( other.type === "group" ) continue; // group aggregates are not individual combatants
     const disposition = compat.dispositionTowards(actor, other);
     if ( disposition === D.SECRET ) continue;
     const entry = {

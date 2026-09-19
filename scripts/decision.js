@@ -129,10 +129,12 @@ function standoffRange(actor, profile) {
  * Choose the attack action that best fits the current distance. Only actions usable
  * at the target's current distance are eligible — out-of-range attacks return null so
  * the engine moves first. Melee actions are preferred in engagement, ranged at distance;
- * ties break on higher AP cost (spend big hits while points remain).
+ * ties break on higher AP cost (spend big hits while points remain). Bosses and elites
+ * favor their Heroism-fueled actions while the resource lasts.
  */
 function chooseAttack(attacks, target, actor) {
   const melee = meleeRangeFeet();
+  const isBoss = isBossLike(actor);
   const ranked = [];
   for ( const action of attacks ) {
     const usage = action.usage ?? {};
@@ -146,11 +148,18 @@ function chooseAttack(attacks, target, actor) {
     }
     if ( target.distanceFeet > maxRange ) continue;
 
-    const fit = (usage.isMelee && (target.distanceFeet <= melee)) ? 2 : usage.isRanged ? 2 : 1;
+    let fit = (usage.isMelee && (target.distanceFeet <= melee)) ? 2 : usage.isRanged ? 2 : 1;
+    if ( isBoss && ((action.cost?.heroism ?? 0) > 0) ) fit += 2; // spend Heroism while it lasts
     ranked.push({action, fit, cost: compat.actionCost(action).action});
   }
   ranked.sort((a, b) => (b.fit - a.fit) || (b.cost - a.cost));
   return ranked[0]?.action ?? null;
+}
+
+/** Important adversaries and elite/boss ranks fight like bosses. */
+function isBossLike(actor) {
+  const adv = actor?.system?.advancement;
+  return (adv?.important === true) || ["elite", "boss"].includes(adv?.rank);
 }
 
 /** End-of-turn filler: defend if affordable, otherwise end the turn. */

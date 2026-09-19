@@ -88,6 +88,12 @@ async function maybeAutomateTurn(combat, source) {
   if ( !actor || !combat?.started ) return;
 
   if ( !isOptedIn(actor) ) return;
+  // Group actors are managed through their member combatants — automating the group
+  // document itself is not supported (yet)
+  if ( actor.type === "group" ) {
+    debug(`${actor.name} is a group actor; group automation is not supported yet.`);
+    return;
+  }
 
   // Never take over a combatant while an owning player is actively connected —
   // ownership alone is not enough to skip (absent players' characters can be automated)
