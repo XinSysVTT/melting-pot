@@ -45,6 +45,22 @@ export function say(tokenDocument, context, roll = 1.0) {
   }
 }
 
+/**
+ * Announce concrete intent — always shown when the setting is on (no frequency
+ * gate): the text IS the announcement. One bubble per plan step.
+ */
+export function announce(tokenDocument, text) {
+  try {
+    if ( !getSetting(SETTINGS.INTENT) || !text ) return;
+    const placeable = tokenDocument?.object ?? tokenDocument;
+    if ( !placeable || !canvas.hud?.bubbles?.say ) return;
+    canvas.hud.bubbles.say(placeable, text, {pan: false});
+    debug(`intent: ${tokenDocument.name} — "${text}"`);
+  } catch (err) {
+    debug("intent bubble failed:", err);
+  }
+}
+
 /** Frequency as a 0-1 roll threshold. */
 export function frequency() {
   const v = getSetting(SETTINGS.DIALOGUE_FREQ);

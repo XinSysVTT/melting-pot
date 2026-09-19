@@ -18,7 +18,7 @@ import {stateFor, DISPOSITIONS} from "./morale.js";
 import {getMemory, recordTargetChoice, recordLastTarget} from "./memory.js";
 import {captureBlockState} from "./snapshot.js";
 import {recordTurn as recordTrace} from "./trace.js";
-import {newTurn as newDialogueTurn, say as sayLine} from "./dialogue.js";
+import {newTurn as newDialogueTurn, say as sayLine, announce} from "./dialogue.js";
 import {delay} from "./utils.js";
 
 /** Serialized combat-boundary work: every hook handler queues here. */
@@ -128,6 +128,11 @@ async function maybeAutomateTurn(combat, source) {
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
       compat.whisperGM(`${actor.name}: automated turn finished in ${seconds}s.`);
     }
+    // Optional hands-off mode: advance to the next combatant automatically
+    if ( getSetting(SETTINGS.AUTOCYCLE) && combat?.started && !game.paused ) {
+      await delay(getSetting(SETTINGS.TURN_DELAY));
+      await combat.nextTurn();
+    }
   } catch (err) {
     if ( err.message === "TURN_TIMEOUT" ) {
       warn(`turn for ${actor.name} timed out`);
@@ -161,7 +166,7 @@ async function runTurn(actor, combatant, combat = game.combat) {
   }
 
   newDialogueTurn();
-  sayLine(tokenDocument, "engage", 0.5);
+  if ( !getSetting(SETTINGS.INTENT) ) sayLine(tokenDocument, "engage", 0.5);
 
   let budgetFeet = compat.turnMovementFeet(actor);
   let actionsTaken = 0;
@@ -183,6 +188,8 @@ async function runTurn(actor, combatant, combat = game.combat) {
     if ( !plan ) break;
 
     if ( plan.type === "move" || plan.type === "flee" ) {
+      // Telegraph the maneuver like a player would
+      announce(tokenDocument, plan.reason === "flee" ? "Falling back!" : plan.reason === "kite" ? "Keeping my distance!" : `Moving in on ${plan.target.actor.name}!`);
       // Retreating creatures escape first so leaving engagement does not provoke
       // reactive strikes from the creatures they are fleeing
       if ( (plan.reason === "kite") || (plan.reason === "flee") ) {
@@ -204,6 +211,7 @@ async function runTurn(actor, combatant, combat = game.combat) {
         if ( plan.reason === "kite" ) budgetFeet = 0; // one retreat per turn, then fight
       }
     } else if ( plan.type === "filler" ) {
+      announce(tokenDocument, plan.label ?? "Defending!");
       const outcome = await executePlan(actor, plan, {tokenDocument});
       actionsTaken++;
       if ( outcome?.rejected ) {
@@ -218,6 +226,7 @@ async function runTurn(actor, combatant, combat = game.combat) {
         recordLastTarget(memory, actor.id, plan.target.actor.id);
         lastTargetName = plan.target.actor.name;
       }
+      announce(tokenDocument, plan.target ? `${plan.label ?? plan.actionId} → ${plan.target.actor.name}!` : (plan.label ?? plan.actionId));
       const outcome = await executePlan(actor, plan, {tokenDocument});
       if ( outcome?.heldForConfirm ) break; // lethal blow held for the GM — end the turn here
       if ( outcome?.rejected ) {

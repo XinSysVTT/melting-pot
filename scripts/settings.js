@@ -14,6 +14,8 @@ export const SETTINGS = {
   MORALE: "morale",
   ACTION_CAP: "actionCap",
   LETHAL_GUARD: "lethalGuard",
+  INTENT: "intent",
+  AUTOCYCLE: "autocycle",
   DIALOGUE: "dialogue",
   DIALOGUE_FREQ: "dialogueFreq",
   DEBRIEF: "debrief",
@@ -94,6 +96,25 @@ export function registerSettings() {
     config: false, // toggled from the control panel
     type: Boolean,
     default: true
+  });
+
+
+  game.settings.register(MODULE_ID, SETTINGS.INTENT, {
+    name: "Announce Intent (speech bubbles)",
+    hint: "Automated combatants telegraph what they are about to do — Striking X, Healing Y, Moving in — as speech bubbles.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.AUTOCYCLE, {
+    name: "Auto-Advance Turns",
+    hint: "When an automated turn finishes, advance to the next combatant automatically. Leave off to keep Next Turn under GM control.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
   });
 
   game.settings.register(MODULE_ID, SETTINGS.DIALOGUE, {

@@ -123,7 +123,7 @@ export function decide(actor, snap, ctx) {
   const tooClose = b.profile.prefersRanged && (target.distanceFeet < standoff * 0.5);
   if ( chosen && !tooClose ) {
     debug("decision: attack", chosen.id, "→", target.actor.name);
-    return {type: "attack", actionId: chosen.id, target};
+    return {type: "attack", actionId: chosen.id, label: chosen.name ?? chosen.id, target};
   }
 
   // 6. Reposition: approach, or kite away when an enemy is inside half the standoff.
@@ -212,7 +212,7 @@ function fillerPlan(b) {
   const defend = compat.actions(b.actor)?.defend;
   if ( defend && !b.rejected.has("defend") && (b.ap > 0) && compat.isAffordable(defend, b.actor) ) {
     debug("decision: filler defend");
-    return {type: "filler", actionId: "defend"};
+    return {type: "filler", actionId: "defend", label: defend.name ?? "Defend"};
   }
   debug("decision: end turn (no useful action)");
   return null;
@@ -239,7 +239,7 @@ function supportPlan(b) {
     if ( wounded ) {
       const heal = healSpells.sort((a, b2) => (b2.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
       debug("decision: support heal →", wounded.actor?.name ?? "self", `(${Math.round(wounded.healthPct * 100)}%)`);
-      return {type: "attack", actionId: heal.id, target: wounded};
+      return {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded};
     }
   }
 
@@ -255,7 +255,7 @@ function supportPlan(b) {
       const buff = buffSpells[0];
       debug("decision: support buff", buff.id);
       b.memory?.buffsUsed?.add(`${b.actor.id}:${buff.id}`);
-      return {type: "attack", actionId: buff.id, target: null};
+      return {type: "attack", actionId: buff.id, label: buff.name ?? buff.id, target: null};
     }
   }
   return null;
