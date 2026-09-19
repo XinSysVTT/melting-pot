@@ -70,12 +70,13 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Shared target memory: per-round record of allied target choices, penalizing dog-piling.
 - ⏳ Last-known-position for hidden targets (needs detection queries) and AOE threat-zone avoidance (regions lack actor attribution in 0.10.2) — deferred until the system exposes more.
 
-### M6 — Safety, configuration & UX
-- Snapshot at first automated turn of an NPC block + Undo button on the tracker (restore positions/HP/resources).
-- Lethal-blow confirmation: pause + whisper before a blow that would drop an actor to 0.
-- Settings: enable-by-default, per-turn action cap, pacing profiles.
-- Per-actor config dialog: priority targets (always/never by name), starting morale/morale immunity, spell overrides, multi-step action sequences (talent combos).
-- Keybindings: toggle automation, force-automate current turn, open config.
+### M6 — Safety, configuration & UX ✅ shipped in 0.5.0
+- ✅ Snapshot before the first automated turn of a combat + Undo (panel button and keybinding) — restores positions and resource pools.
+- ✅ Lethal-blow confirmation: attacks that would drop a (non-reserve) target to 0 health are left unconfirmed for the GM, with a whisper and auto-pause.
+- ✅ Settings: actions-per-turn cap.
+- ✅ Keybindings: toggle automation, force-automate current turn, undo AI block.
+- ✅ Per-actor config via the panel: archetype override, nerve (starting morale) override, fearless flag, automate toggle.
+- ⏳ Full per-actor sheet tab and multi-step action sequences — deferred (panel covers the essentials).
 
 ### M7 — Cinematic & observability
 - Combat dialogue: speech bubbles (integrate `mouse-speech-bubble`), phrase registry with anti-spam, combat-only mode.
