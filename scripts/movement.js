@@ -79,7 +79,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
  * Melee positioning: the nearest free cell within radius 2 of the target that is
  * closer to the target than we are now, keeping one cell of spacing from other creatures.
  */
-function engageCell(selfCell, targetCell, selfDoc) {
+export function engageCell(selfCell, targetCell, selfDoc) {
   const candidates = ringAround(targetCell, 2)
     .filter(c => cellDistance(c, targetCell) <= 2)
     .filter(c => !isOccupied(c, selfDoc))
@@ -97,7 +97,7 @@ function engageCell(selfCell, targetCell, selfDoc) {
  * Fleeing: run directly away from the nearest threat for as far as the budget
  * allows, staying inside the scene bounds.
  */
-function fleeCell(snap, plan, size, distance, budgetFeet) {
+export function fleeCell(snap, plan, size, distance, budgetFeet) {
   const selfDoc = snap.self;
   const selfCenter = tokenCenter(selfDoc);
   const threatCenter = tokenCenter(plan.target.tokenDocument);
@@ -122,13 +122,15 @@ function fleeCell(snap, plan, size, distance, budgetFeet) {
  * Ranged positioning: a free cell roughly at the standoff distance from the target,
  * sampled along the target→self line (the standoff is measured from the TARGET).
  */
-function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budgetFeet, selfDoc) {
+export function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budgetFeet, selfDoc) {
   const selfCenter = cellCenter(selfCell, size);
   const targetCenter = cellCenter(targetCell, size);
   const feetToPx = size / distance;
   const standoffPx = Math.min(standoffFeet, budgetFeet) * feetToPx;
   const totalPx = Math.hypot(targetCenter.x - selfCenter.x, targetCenter.y - selfCenter.y);
-  const t = totalPx > 0 ? Math.min(standoffPx / totalPx, 1) : 0;
+  // No cap at self: when already inside the standoff radius this lands BEYOND
+  // the current position, which is exactly the kite-away behavior
+  const t = totalPx > 0 ? standoffPx / totalPx : 0;
   const point = lerpPoint(targetCenter, selfCenter, t);
   return nearestFreeCell(pointToCell(point, size), selfDoc);
 }
@@ -137,7 +139,7 @@ function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budget
  * Find the nearest cell to `cell` that keeps one cell of spacing from every other
  * creature — tokens must never stack. The acting token itself is ignored.
  */
-function nearestFreeCell(cell, selfDoc) {
+export function nearestFreeCell(cell, selfDoc) {
   if ( !isOccupied(cell, selfDoc) ) return cell;
   const candidates = ringAround(cell, 3)
     .filter(c => !isOccupied(c, selfDoc))

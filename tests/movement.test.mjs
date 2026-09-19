@@ -1,0 +1,92 @@
+/** Tests for movement planning: engagement, standoff, fleeing, spacing. */
+import "./helpers/mock.mjs";
+import {test, describe} from "node:test";
+import assert from "node:assert/strict";
+import {makeActor, makeToken, canvasState, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
+
+import {engageCell, standoffCell, fleeCell, nearestFreeCell} from "../scripts/movement.js";
+
+const size = () => canvasState.size;
+const distance = () => canvasState.distance;
+
+describe("movement: engagement cells", () => {
+  test("finds a free cell adjacent to the target", () => {
+    const hero = makeActor({name: "H", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 1000, y: 1000});
+    const brute = makeActor({name: "B", hp: [100, 100]});
+    const bruteToken = makeToken(brute, {x: 1400, y: 1000});
+    const cell = engageCell({col: 50, row: 50}, {col: 70, row: 50}, heroToken.document ?? heroToken);
+    assert.ok(cell);
+    const cheb = Math.max(Math.abs(cell.col - 70), Math.abs(cell.row - 50));
+    assert.ok(cheb <= 2); // within engagement ring
+  });
+
+  test("never picks the cell the actor already occupies", () => {
+    const hero = makeActor({name: "H", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 1380, y: 1000}); // adjacent to target already
+    const cell = engageCell({col: 69, row: 50}, {col: 70, row: 50}, heroToken.document ?? heroToken);
+    // already engaged → no strictly-closer cell exists
+    assert.equal(cell, null);
+  });
+
+  test("spacing: rejects cells within one cell of another creature", () => {
+    const hero = makeActor({name: "H", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 1000, y: 1000});
+    const blocker = makeActor({name: "Blocker", hp: [50, 50]});
+    makeToken(blocker, {x: 1360, y: 960}); // sits on the nearest approach cell
+    const cell = engageCell({col: 50, row: 50}, {col: 70, row: 50}, heroToken.document ?? heroToken);
+    if ( cell ) {
+      // whatever cell is picked, it must keep distance from the blocker's cell (col 68, row 48)
+      const cheb = Math.max(Math.abs(cell.col - 68), Math.abs(cell.row - 48));
+      assert.ok(cheb > 1);
+    }
+  });
+});
+
+describe("movement: standoff cells (artillery)", () => {
+  test("holds at a fraction of the requested range from the target", () => {
+    const hero = makeActor({name: "H", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 1000, y: 1000});
+    const cell = standoffCell({col: 50, row: 50}, {col: 70, row: 50}, 10, size(), distance(), 60, heroToken.document ?? heroToken);
+    assert.ok(cell);
+    const d = Math.max(Math.abs(cell.col - 70), Math.abs(cell.row - 50));
+    assert.ok(d >= 8 && d <= 12); // ~10 cells from the target
+  });
+
+  test("never proposes a cell closer than the standoff allows", () => {
+    const hero = makeActor({name: "H", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 1340, y: 1000}); // 3 cells from target
+    const cell = standoffCell({col: 67, row: 50}, {col: 70, row: 50}, 10, size(), distance(), 60, heroToken.document ?? heroToken);
+    assert.ok(cell);
+    const d = Math.max(Math.abs(cell.col - 70), Math.abs(cell.row - 50));
+    assert.ok(d >= 5); // retreats to at least some distance
+  });
+});
+
+describe("movement: fleeing", () => {
+  test("runs away from the threat", () => {
+    const hero = makeActor({name: "H", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 2000, y: 1500});
+    const brute = makeActor({name: "Threat", hp: [100, 100]});
+    const bruteToken = makeToken(brute, {x: 2100, y: 1500});
+    const snap = {self: heroToken.document ?? heroToken};
+    const plan = {target: {tokenDocument: bruteToken.document ?? bruteToken}};
+    const cell = fleeCell(snap, plan, size(), distance(), 40);
+    assert.ok(cell);
+    assert.ok(cell.col < 100); // fled left, away from the threat on the right
+  });
+});
+
+describe("movement: spacing", () => {
+  test("nearestFreeCell skips occupied neighborhoods", () => {
+    const hero = makeActor({name: "H", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 1000, y: 1000});
+    const blocker = makeActor({name: "B", hp: [50, 50]});
+    const blockerToken = makeToken(blocker, {x: 1000, y: 1000});
+    // Same cell as the blocker → occupied → nearest free is outside its 1-cell neighborhood
+    const cell = nearestFreeCell({col: 50, row: 50}, heroToken.document ?? heroToken);
+    assert.ok(cell);
+    const cheb = Math.max(Math.abs(cell.col - 50), Math.abs(cell.row - 50));
+    assert.ok(cheb > 1);
+  });
+});
