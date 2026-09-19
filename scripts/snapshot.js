@@ -46,9 +46,10 @@ export function clearSnapshot(combat) {
 /** Undo: restore every captured token position and actor resource pool. */
 export async function restoreBlockState(combat) {
   if ( !hasSnapshot(combat) ) return {restored: 0};
+  const stored = snapshot;
   const updates = [];
   const actorUpdates = [];
-  for ( const entry of snapshot.state ) {
+  for ( const entry of stored.state ) {
     updates.push({_id: entry.tokenId, x: entry.x, y: entry.y});
     const restore = {};
     for ( const [key, value] of Object.entries(entry.resources) ) {
@@ -60,7 +61,7 @@ export async function restoreBlockState(combat) {
   const scene = combat.scene ?? game.scenes.get(combat.sceneId) ?? game.scenes.active;
   if ( updates.length ) await scene.updateEmbeddedDocuments("Token", updates);
   if ( actorUpdates.length ) await Actor.updateDocuments(actorUpdates);
-  log(`snapshot: restored ${state.length} combatants (undo)`);
+  log(`snapshot: restored ${stored.state.length} combatants (undo)`);
   snapshot = null;
-  return {restored: state.length};
+  return {restored: stored.state.length};
 }
