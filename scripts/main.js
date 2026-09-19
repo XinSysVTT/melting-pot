@@ -10,19 +10,42 @@ import {registerReactionHooks} from "./reaction.js";
 import {registerMoraleHooks} from "./morale.js";
 import {registerMemoryHooks} from "./memory.js";
 import {restoreBlockState} from "./snapshot.js";
-import {registerUIHooks} from "./ui.js";
+import {registerDebriefHooks} from "./debrief.js";
+import {registerDialogueSettings} from "./dialogue.js";
+import * as trace from "./trace.js";
+import {registerUIHooks, openPanel} from "./ui.js";
 import {isCrucible} from "./compat.js";
 import {log, warn} from "./logger.js";
 
 Hooks.once("init", () => {
   registerSettings();
+  registerDialogueSettings();
   registerEngineHooks();
   registerReactionHooks();
   registerMoraleHooks();
   registerMemoryHooks();
+  registerDebriefHooks();
   registerUIHooks();
   registerKeybindings();
   log(`initialising (module ${MODULE_ID})`);
+});
+
+Hooks.once("ready", () => {
+  if ( !isCrucible() ) {
+    warn(game.i18n.localize("NOTIFY.NotCrucible"));
+    return;
+  }
+  // Public API for macros and other modules
+  const module = game.modules.get(MODULE_ID);
+  module.api = {
+    setAutomationActive: (v) => setSetting(SETTINGS.ENABLE, !!v),
+    isAutomationActive: () => getSetting(SETTINGS.ENABLE),
+    forceAutomateTurn: forceAutomateCurrentTurn,
+    undoBlock: () => restoreBlockState(game.combat),
+    openPanel,
+    trace
+  };
+  log("public API exposed — game.modules.get('melting-pot').api");
 });
 
 function registerKeybindings() {

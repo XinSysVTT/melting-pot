@@ -14,6 +14,9 @@ export const SETTINGS = {
   MORALE: "morale",
   ACTION_CAP: "actionCap",
   LETHAL_GUARD: "lethalGuard",
+  DIALOGUE: "dialogue",
+  DIALOGUE_FREQ: "dialogueFreq",
+  DEBRIEF: "debrief",
   DEBUG: "debug"
 };
 
@@ -89,6 +92,34 @@ export function registerSettings() {
     hint: "When an automated attack would drop a combatant to 0 health, leave the blow unconfirmed for the GM to resolve by hand (and pause the game).",
     scope: "world",
     config: false, // toggled from the control panel
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.DIALOGUE, {
+    name: "Combat Dialogue",
+    hint: "Opted-in combatants occasionally shout short combat lines as speech bubbles.",
+    scope: "world",
+    config: false,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.DIALOGUE_FREQ, {
+    name: "Dialogue Frequency",
+    hint: "Chance (%) that an eligible moment produces a line.",
+    scope: "world",
+    config: false,
+    type: Number,
+    default: 25,
+    range: {min: 0, max: 100, step: 5}
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.DEBRIEF, {
+    name: "Post-Combat Debrief",
+    hint: "Whisper the GM a summary (damage MVP, downs, rounds) when a combat ends.",
+    scope: "world",
+    config: false,
     type: Boolean,
     default: true
   });

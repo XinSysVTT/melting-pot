@@ -13,6 +13,13 @@ import {log} from "./logger.js";
 const ApplicationV2 = () => foundry.applications.api.ApplicationV2;
 const HandlebarsMixin = () => foundry.applications.api.HandlebarsApplicationMixin;
 
+/** Open the Melting Pot control panel (also exposed via the module API). */
+export function openPanel() {
+  const existing = foundry.applications.instances.get("melting-pot-panel");
+  if ( existing ) existing.close();
+  else new MeltingPotPanel().render({force: true});
+}
+
 export function registerUIHooks() {
   Hooks.on("getSceneControlButtons", (controls) => {
     const tokenControls = controls.tokens;

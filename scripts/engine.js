@@ -14,9 +14,11 @@ import {snapshot} from "./perception.js";
 import {decide} from "./decision.js";
 import {executePlan} from "./executor.js";
 import {moveTowards} from "./movement.js";
-import {stateFor} from "./morale.js";
+import {stateFor, DISPOSITIONS} from "./morale.js";
 import {getMemory, recordTargetChoice, recordLastTarget} from "./memory.js";
 import {captureBlockState} from "./snapshot.js";
+import {recordTurn as recordTrace} from "./trace.js";
+import {newTurn as newDialogueTurn, say as sayLine} from "./dialogue.js";
 import {delay} from "./utils.js";
 
 /** Serialized combat-boundary work: every hook handler queues here. */
@@ -152,9 +154,13 @@ async function runTurn(actor, combatant) {
     return;
   }
 
+  newDialogueTurn();
+  sayLine(tokenDocument, "engage", 0.5);
+
   let budgetFeet = compat.turnMovementFeet(actor);
   let actionsTaken = 0;
   let feetMoved = 0;
+  let lastTargetName = null;
   const rejected = new Set(); // actions the system refused this turn — try something else
 
   for ( let step = 0; step < maxStepsPerTurn(); step++ ) {
@@ -204,6 +210,7 @@ async function runTurn(actor, combatant) {
       if ( plan.target ) {
         recordTargetChoice(memory, actor.id, plan.target.actor.id);
         recordLastTarget(memory, actor.id, plan.target.actor.id);
+        lastTargetName = plan.target.actor.name;
       }
       const outcome = await executePlan(actor, plan, {tokenDocument});
       if ( outcome?.heldForConfirm ) break; // lethal blow held for the GM — end the turn here
@@ -212,6 +219,8 @@ async function runTurn(actor, combatant) {
         continue; // try the next-best attack
       }
       actionsTaken++;
+      // Kill callout
+      if ( plan.target?.actor && compat.isDead(plan.target.actor) ) sayLine(tokenDocument, "kill", 0.6);
       const after = compat.actionPoints(actor).value;
       if ( after >= before ) {
         warn(game.i18n.format("NOTIFY.ApNotSpent", {action: plan.actionId, name: actor.name}));
@@ -220,6 +229,22 @@ async function runTurn(actor, combatant) {
     }
     await delay(getSetting(SETTINGS.TURN_DELAY));
   }
+
+  // Trace row + morale-flavored exit line
+  const moraleState = stateFor(actor);
+  recordTrace({
+    combatId: combatant?.combat?.id ?? game.combat?.id ?? null,
+    round: game.combat?.round ?? null,
+    actorId: actor.id,
+    actor: actor.name,
+    disposition: moraleState?.disposition ?? null,
+    target: lastTargetName,
+    actions: actionsTaken,
+    feet: feetMoved,
+    errors: rejected.size ? [...rejected].join("+") : ""
+  });
+  if ( moraleState?.disposition === DISPOSITIONS.ROUTING ) sayLine(tokenDocument, "rout", 0.7);
+  else if ( moraleState?.disposition === DISPOSITIONS.WAVERING ) sayLine(tokenDocument, "waver", 0.5);
 
   if ( getSetting(SETTINGS.ANNOUNCE) && actionsTaken ) {
     compat.whisperGM(game.i18n.format("NOTIFY.TurnEnd", {name: actor.name, actions: actionsTaken, feet: feetMoved}));

@@ -15,6 +15,7 @@
  */
 import {MODULE_ID, getSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
+import {say as sayLine} from "./dialogue.js";
 import {debug} from "./logger.js";
 
 export const DISPOSITIONS = {STEADY: "steady", WAVERING: "wavering", ROUTING: "routing"};
@@ -88,6 +89,11 @@ async function adjust(actor, delta, reason) {
   const level = Math.min(Math.max(current.level + delta, 0), 100);
   const after = transitionDisposition(current.disposition, level);
   await actor.setFlag(MODULE_ID, "moraleState", {combatId: combat.id, level, disposition: after});
+  // A solid hit stings — the combatant may cry out
+  if ( delta <= -15 ) {
+    const token = compat.getTokenDocument(actor);
+    if ( token ) sayLine(token, "hurt", 0.5);
+  }
   if ( current.disposition !== after ) {
     debug(`morale: ${actor.name} ${current.disposition} → ${after} (${level}, ${reason})`);
   } else {
