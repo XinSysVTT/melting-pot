@@ -13,6 +13,7 @@ import * as compat from "./compat.js";
 import {pickTarget} from "./targeting.js";
 import {resolveArchetype} from "./archetypes.js";
 import {DISPOSITIONS} from "./morale.js";
+import {TUNING} from "./tuning.js";
 import {debug} from "./logger.js";
 
 /** Universal actions the MVP deliberately never invokes. */
@@ -77,9 +78,9 @@ export function decide(actor, snap, ctx) {
   // effect area, otherwise the focus cost is wasted on a single victim
   const clustered = attacks.filter(a => {
     if ( compat.spellKind(a) !== "region" ) return true;
-    const radius = Number.isFinite(a.target?.size) ? a.target.size : 15;
+    const radius = Number.isFinite(a.target?.size) ? a.target.size : TUNING.support.aoeDefaultRadius;
     const near = enemies.filter(e => Math.abs(e.distanceFeet - target.distanceFeet) <= radius).length;
-    return near >= 2;
+    return near >= TUNING.support.aoeMinCluster;
   });
 
   const chosen = clustered.length ? chooseAttack(clustered, target, actor) : null;
@@ -187,8 +188,8 @@ function supportPlan(actor, snap, ap, ctx) {
   if ( healSpells.length ) {
     const wounded = [
       ...(snap.allies ?? []),
-      ...(snap.selfHealthPct < 0.6 ? [{actor, healthPct: snap.selfHealthPct, tokenDocument: snap.self, distanceFeet: 0}] : [])
-    ].filter(a => (a.healthPct < 0.6) && !a.incapacitated)
+      ...(snap.selfHealthPct < TUNING.support.healThreshold ? [{actor, healthPct: snap.selfHealthPct, tokenDocument: snap.self, distanceFeet: 0}] : [])
+    ].filter(a => (a.healthPct < TUNING.support.healThreshold) && !a.incapacitated)
      .sort((a, b) => a.healthPct - b.healthPct)[0];
     if ( wounded ) {
       const heal = healSpells.sort((a, b) => (b.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
@@ -203,8 +204,8 @@ function supportPlan(actor, snap, ap, ctx) {
     return !rejectedOrUsed(s.id, ctx) && compat.isAffordable(s, actor);
   });
   if ( buffSpells.length ) {
-    const engaged = snap.enemies.some(e => e.distanceFeet <= (compat.gridInfo().distance * 3));
-    const hurt = snap.selfHealthPct < 0.75;
+    const engaged = snap.enemies.some(e => e.distanceFeet <= (compat.gridInfo().distance * TUNING.support.buffEngagedRadiusCells));
+    const hurt = snap.selfHealthPct < TUNING.support.buffHurtThreshold;
     if ( engaged || hurt ) {
       const buff = buffSpells[0];
       debug("decision: support buff", buff.id);

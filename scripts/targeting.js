@@ -1,3 +1,4 @@
+import {TUNING} from "./tuning.js";
 import {debug} from "./logger.js";
 
 /**
@@ -18,7 +19,7 @@ import {debug} from "./logger.js";
 export function pickTarget(enemies, profile, {preferRanged = false, selfToken = null, memory = null, actorId = null} = {}) {
   if ( !enemies?.length ) return null;
   const distanceWeight = preferRanged ? Math.max(profile.distanceWeight / 4, 0.5) : profile.distanceWeight;
-  const flankWeight = profile.flankWeight ?? 12;
+  const flankWeight = profile.flankWeight ?? TUNING.targeting.flankWeightDefault;
   const previousTargetId = memory?.lastTargets?.get?.(actorId) ?? null;
 
   let best = null;
@@ -43,12 +44,12 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
     }
 
     // Tactical memory
-    const grudgeBonus = Math.min(memory?.grudges?.get?.(actorId)?.get?.(enemy.actor.id) ?? 0, 50) * 0.3;
-    const persistenceBonus = (enemy.actor.id === previousTargetId) ? 25 : 0;
-    const spreadPenalty = (memory?.sharedTargets ? sharedCount(memory, enemy.actor.id, actorId) : 0) * 15;
+    const grudgeBonus = Math.min(memory?.grudges?.get?.(actorId)?.get?.(enemy.actor.id) ?? 0, TUNING.targeting.grudgeCap) * TUNING.targeting.grudgeScale;
+    const persistenceBonus = (enemy.actor.id === previousTargetId) ? TUNING.targeting.persistenceBonus : 0;
+    const spreadPenalty = (memory?.sharedTargets ? sharedCount(memory, enemy.actor.id, actorId) : 0) * TUNING.targeting.spreadPenalty;
 
     const score = finishBonus + flankBonus + grudgeBonus + persistenceBonus
-      - (alliesEngaging * 8) - spreadPenalty - distancePenalty;
+      - (alliesEngaging * TUNING.targeting.alliesEngagingPenalty) - spreadPenalty - distancePenalty;
     if ( score > bestScore ) {
       bestScore = score;
       best = enemy;

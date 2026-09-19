@@ -1,0 +1,50 @@
+/**
+ * Melting Pot — tuning constants.
+ *
+ * Every heuristic weight, threshold, and pacing number in one place. Playtesting
+ * adjustments land here; the trace export tells you which knob to turn.
+ */
+
+export const TUNING = {
+  /* Morale */
+  morale: {
+    routAt: 15,           // level at/below which a combatant routs
+    waverAt: 40,          // level at/below which a combatant stops advancing
+    rallyAt: 30,          // routing combatants rally only above this (hysteresis)
+    rallyWaverAt: 55,     // wavering combatants steady only above this (hysteresis)
+    damageBase: 10,       // flat nerve loss on taking a hit
+    damageScale: 25,      // extra loss scaled by the fraction of the pool lost
+    allyDeathPenalty: 12,
+    outnumberPenalty: 6,
+    outnumberRatio: 2,    // enemies >= ratio × (allies + 1) counts as outnumbered
+    regenPerRound: 4,
+    regenRadius: 30       // feet — "local" battlefield for outnumbering checks
+  },
+
+  /* Targeting */
+  targeting: {
+    flankWeightDefault: 12,
+    grudgeCap: 50,        // max raw grudge points considered
+    grudgeScale: 0.3,     // grudge → score multiplier
+    persistenceBonus: 25, // keep last turn's target (no flip-flopping)
+    spreadPenalty: 15,    // per ally who already picked the same target this round
+    alliesEngagingPenalty: 8
+  },
+
+  /* Movement */
+  movement: {
+    spacingCells: 1,      // cells within this Chebyshev distance of another creature count as occupied
+    walkPaceBase: 400,    // ms pause after any move (walk-time pacing)
+    walkPacePerFoot: 50,  // extra ms per foot moved
+    walkPaceMax: 2500
+  },
+
+  /* Support casting */
+  support: {
+    healThreshold: 0.6,   // heal allies/self below this health fraction
+    buffHurtThreshold: 0.75, // self-buff when health falls below this
+    buffEngagedRadiusCells: 3, // "engaged" for buff purposes
+    aoeMinCluster: 2,     // region spells need at least this many enemies in the area
+    aoeDefaultRadius: 15  // feet, when the action doesn't declare a size
+  }
+};

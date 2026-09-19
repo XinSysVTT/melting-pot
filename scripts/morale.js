@@ -15,18 +15,14 @@
  */
 import {MODULE_ID, getSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
+import {takePoolLoss} from "./attribution.js";
+import {TUNING} from "./tuning.js";
 import {say as sayLine} from "./dialogue.js";
 import {debug} from "./logger.js";
 
 export const DISPOSITIONS = {STEADY: "steady", WAVERING: "wavering", ROUTING: "routing"};
 
 /** Thresholds with hysteresis: rallying needs a higher score than breaking did. */
-const ROUT_AT = 15;
-const RALLY_AT = 30;
-const WAVER_AT = 40;
-const RALLY_WAVER_AT = 55;
-
-const lastHealth = new Map(); // actorId → {value, max}
 const lastRoundApplied = new Map(); // `${actorId}` → round of last per-round adjustment
 
 /* -------------------------------------------- */
@@ -58,8 +54,8 @@ export function stateFor(actor) {
 }
 
 function dispositionFor(level) {
-  if ( level <= ROUT_AT ) return DISPOSITIONS.ROUTING;
-  if ( level <= WAVER_AT ) return DISPOSITIONS.WAVERING;
+  if ( level <= TUNING.morale.routAt ) return DISPOSITIONS.ROUTING;
+  if ( level <= TUNING.morale.waverAt ) return DISPOSITIONS.WAVERING;
   return DISPOSITIONS.STEADY;
 }
 
@@ -70,12 +66,12 @@ function dispositionFor(level) {
 function transitionDisposition(previous, level) {
   switch ( previous ) {
     case DISPOSITIONS.ROUTING:
-      if ( level > WAVER_AT ) return DISPOSITIONS.STEADY;
-      if ( level >= RALLY_AT ) return DISPOSITIONS.WAVERING;
+      if ( level > TUNING.morale.waverAt ) return DISPOSITIONS.STEADY;
+      if ( level >= TUNING.morale.rallyAt ) return DISPOSITIONS.WAVERING;
       return DISPOSITIONS.ROUTING;
     case DISPOSITIONS.WAVERING:
-      if ( level <= ROUT_AT ) return DISPOSITIONS.ROUTING;
-      if ( level > RALLY_WAVER_AT ) return DISPOSITIONS.STEADY;
+      if ( level <= TUNING.morale.routAt ) return DISPOSITIONS.ROUTING;
+      if ( level > TUNING.morale.rallyWaverAt ) return DISPOSITIONS.STEADY;
       return DISPOSITIONS.WAVERING;
     default:
       return dispositionFor(level);
@@ -121,7 +117,6 @@ export function registerMoraleHooks() {
   });
   Hooks.on("deleteCombat", (combat) => {
     // Morale flags are combat-keyed; they reset naturally on the next combat read
-    lastHealth.clear();
     lastRoundApplied.clear();
   });
 }
@@ -132,19 +127,12 @@ export function registerMoraleHooks() {
 async function _trackDamage(actor) {
   if ( !actor?.resources ) return;
   const reserve = actor.system?.usesReserveResources === true;
-  const res = actor.resources;
-  const key = actor.id;
-  const previous = lastHealth.get(key);
-  const snapshot = reserve
-    ? {value: res.wounds?.value ?? 0, max: res.wounds?.max ?? 0}
-    : {value: res.health?.value ?? 0, max: res.health?.max ?? 0};
-  lastHealth.set(key, snapshot);
-  if ( !previous ) return;
-  const lost = snapshot.value - previous.value;
+  const pool = reserve ? actor.resources.wounds : actor.resources.health;
+  const lost = takePoolLoss(actor, pool);
   if ( lost <= 0 ) return;
-  const poolMax = snapshot.max || previous.max;
+  const poolMax = pool?.max ?? 0;
   const fraction = poolMax > 0 ? Math.min(lost / poolMax, 1) : 0;
-  const delta = -Math.round(10 + 25 * fraction);
+  const delta = -Math.round(TUNING.moraleDamageBase + TUNING.moraleDamageScale * fraction);
   await adjust(actor, delta, `took ${lost} ${reserve ? "wounds" : "damage"}`);
 }
 
@@ -160,7 +148,7 @@ async function _trackDeath(actor) {
     const other = doc.actor;
     if ( !other || (other === actor) || !isOptedInListener(other) ) continue;
     if ( compat.dispositionTowards(other, actor) !== D.FRIENDLY ) continue;
-    await adjust(other, -12, `ally ${actor.name} died`);
+    await adjust(other, -TUNING.morale.allyDeathPenalty, `ally ${actor.name} died`);
   }
 }
 
@@ -187,18 +175,18 @@ async function _perRoundAdjustments(combat) {
       const other = doc.actor;
       if ( !other || (other === actor) ) continue;
       const d = compat.distanceFeet(token, doc);
-      if ( d > 30 ) continue;
+      if ( d > TUNING.morale.regenRadius ) continue;
       const disposition = compat.dispositionTowards(actor, other);
       if ( disposition === D.HOSTILE ) enemies++;
       else if ( disposition === D.FRIENDLY ) allies++;
     }
-    if ( enemies >= 2 * (allies + 1) ) {
-      await adjust(actor, -6, `outnumbered locally (${enemies}v${allies})`);
+    if ( enemies >= TUNING.morale.outnumberRatio * (allies + 1) ) {
+      await adjust(actor, -TUNING.morale.outnumberPenalty, `outnumbered locally (${enemies}v${allies})`);
     } else {
       const current = stateFor(actor);
       const ceiling = startingMorale(actor);
       if ( current && (current.level < ceiling) && (current.level > 0) ) {
-        await adjust(actor, +4, `steady round`);
+        await adjust(actor, +TUNING.morale.regenPerRound, `steady round`);
       }
     }
   }

@@ -7,6 +7,7 @@
  */
 import * as compat from "./compat.js";
 import {tokenCenter, pointToCell, cellCenter, cellDistance, ringAround, sameCell, lerpPoint, delay} from "./utils.js";
+import {TUNING} from "./tuning.js";
 import {debug} from "./logger.js";
 
 /**
@@ -70,7 +71,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
   const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
   debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
   // Walk-time pacing so the turn reads like a creature moving, not a teleport
-  await delay(Math.min(2500, 400 + Math.round(moved) * 50));
+  await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase + Math.round(moved) * TUNING.movement.walkPacePerFoot));
   return {moved, reason: "moved"};
 }
 
@@ -155,7 +156,7 @@ function isOccupied(cell, selfDoc) {
     const doc = placeable.document ?? placeable;
     if ( selfDoc && (doc.id === selfDoc.id) ) continue;
     const other = pointToCell(tokenCenter(doc), size);
-    if ( cellDistance(other, cell) <= 1 ) return true;
+    if ( cellDistance(other, cell) <= TUNING.movement.spacingCells ) return true;
   }
   return false;
 }

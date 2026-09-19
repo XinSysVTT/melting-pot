@@ -9,7 +9,7 @@
  * State lives in a module-level store keyed to the combat id; it resets when a new
  * combat starts and survives page reloads only within the session.
  */
-import * as compat from "./compat.js";
+import {takePoolLoss, attackerForLoss} from "./attribution.js";
 import {debug} from "./logger.js";
 
 let store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set()};
@@ -58,52 +58,26 @@ export function recordLastTarget(memory, actorId, targetActorId) {
   if ( memory && targetActorId ) memory.lastTargets.set(actorId, targetActorId);
 }
 
-/* -------------------------------------------- */
-/*  Damage attribution                          */
-/* -------------------------------------------- */
-
-const lastHealth = new Map(); // actorId → {value, max}
-const ATTRIBUTION_WINDOW_MS = 12000;
-
 export function registerMemoryHooks() {
   Hooks.on("updateActor", (actor, change) => {
     if ( !change?.system?.resources || !game.combat?.started ) return;
     _attributeDamage(actor);
   });
-  Hooks.on("deleteCombat", () => { store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map()}; lastHealth.clear(); });
+  Hooks.on("deleteCombat", () => { store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set()}; });
 }
 
 /** On a health decrease, blame the hostile actor from the most recent action message. */
-async function _attributeDamage(victim) {
-  const res = victim.resources;
-  if ( !res?.health ) return;
-  const key = victim.id;
-  const previous = lastHealth.get(key);
-  lastHealth.set(key, {value: res.health.value, max: res.health.max});
-  if ( !previous ) return;
-  const lost = previous.value - res.health.value;
+function _attributeDamage(victim) {
+  const reserve = victim.system?.usesReserveResources === true;
+  const pool = reserve ? victim.resources?.wounds : victim.resources?.health;
+  const lost = takePoolLoss(victim, pool);
   if ( lost <= 0 ) return;
 
   const memory = getMemory(game.combat);
-  const attacker = _recentHostileAttacker(victim);
+  const attacker = attackerForLoss(victim, lost);
   if ( !attacker ) return debug(`memory: ${victim.name} lost ${lost} hp (attacker unknown)`);
   const grudgeMap = memory.grudges.get(victim.id) ?? new Map();
   grudgeMap.set(attacker.id, (grudgeMap.get(attacker.id) ?? 0) + lost);
   memory.grudges.set(victim.id, grudgeMap);
   debug(`memory: grudge ${victim.name} → ${attacker.name} +${lost}`);
-}
-
-/** The speaker of the most recent Crucible action message who is hostile to the victim. */
-function _recentHostileAttacker(victim) {
-  const cutoff = Date.now() - ATTRIBUTION_WINDOW_MS;
-  for ( const message of [...game.messages].reverse() ) {
-    const timestamp = message.timestamp ?? message?._source?.timestamp ?? 0;
-    if ( timestamp < cutoff ) break;
-    if ( !message.flags?.crucible?.action ) continue;
-    const attackerId = message.speaker?.actor;
-    const attacker = attackerId ? game.actors.get(attackerId) : null;
-    if ( !attacker || (attacker === victim) ) continue;
-    if ( compat.isHostileTowards(attacker, victim) ) return attacker;
-  }
-  return null;
 }
