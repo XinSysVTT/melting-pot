@@ -1,3 +1,4 @@
+<div class="melting-pot-panel-root">
 <div class="mp-toolbar">
   <label class="mp-master">
     <input type="checkbox" name="enabled" {{checked enabled}} data-action="toggleMaster">
@@ -28,30 +29,36 @@
   {{#each entries as |entry|}}
     <div class="mp-combatant" data-actor-id="{{entry.actorId}}">
       <img src="{{entry.img}}" alt="{{entry.name}}">
-      <div class="mp-name" title="{{entry.name}}">
-        {{entry.name}}
+      <div class="mp-name">
+        <span class="mp-nametext">{{entry.name}}</span>
         <span class="mp-disposition {{entry.dispositionKey}}">{{localize entry.dispositionLabel}}</span>
       </div>
-      <select name="arch_{{entry.actorId}}">
-        <option value="auto" {{#if (eq entry.archetype "auto")}}selected{{/if}}>{{localize "SETTINGS.ARCHETYPE.auto"}}</option>
-        {{#each ../archetypes as |arch|}}
-          <option value="{{arch.id}}" {{#if (eq entry.archetype arch.id)}}selected{{/if}}>{{localize arch.label}}</option>
-        {{/each}}
-      </select>
-      <label class="mp-morale" title="{{localize 'PANEL.MoraleHint'}}">
-        {{localize "PANEL.Morale"}}
-        <input type="number" name="morale_{{entry.actorId}}" value="{{entry.morale}}" min="0" max="100" style="width: 52px" placeholder="—">
-      </label>
-      <label class="mp-automate" title="{{localize 'PANEL.MoraleImmuneHint'}}">
-        <input type="checkbox" name="mimmune_{{entry.actorId}}" {{checked entry.moraleImmune}}>
-        {{localize "PANEL.MoraleImmune"}}
-      </label>
-      <label class="mp-automate">
+      <label class="mp-automate" title="{{localize 'PANEL.AutomateHint'}}">
         <input type="checkbox" name="auto_{{entry.actorId}}" {{checked entry.optedIn}}>
         {{localize "PANEL.Automate"}}
       </label>
+      <div class="mp-controls">
+        <label class="mp-field" title="{{localize 'PANEL.ProfileHint'}}">
+          <span class="mp-fieldlabel">{{localize "PANEL.Profile"}}</span>
+          <select name="arch_{{entry.actorId}}">
+            <option value="auto" {{#if (eq entry.archetype "auto")}}selected{{/if}}>{{localize "SETTINGS.ARCHETYPE.auto"}}</option>
+            {{#each ../archetypes as |arch|}}
+              <option value="{{arch.id}}" {{#if (eq entry.archetype arch.id)}}selected{{/if}}>{{localize arch.label}}</option>
+            {{/each}}
+          </select>
+        </label>
+        <label class="mp-field" title="{{localize 'PANEL.MoraleHint'}}">
+          <span class="mp-fieldlabel">{{localize "PANEL.Morale"}}</span>
+          <input type="number" name="morale_{{entry.actorId}}" value="{{entry.morale}}" min="0" max="100" placeholder="—">
+        </label>
+        <label class="mp-field" title="{{localize 'PANEL.MoraleImmuneHint'}}">
+          <input type="checkbox" name="mimmune_{{entry.actorId}}" {{checked entry.moraleImmune}}>
+          {{localize "PANEL.MoraleImmune"}}
+        </label>
+      </div>
     </div>
   {{/each}}
 {{else}}
   <div class="mp-empty">{{localize "PANEL.NoCombat"}}</div>
 {{/if}}
+</div>

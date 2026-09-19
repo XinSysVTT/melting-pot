@@ -36,6 +36,8 @@
     "SceneTokensHeader": "Tokens on the active scene",
     "Automate": "Automate",
     "Profile": "Profile",
+    "ProfileHint": "Brute closes and crushes · Skirmisher finishes and repositions · Artillery keeps at range · Guardian defends",
+    "AutomateHint": "The AI plays this combatant on its turn",
     "Disposition": {
       "hostile": "Hostile",
       "friendly": "Friendly",

@@ -16,8 +16,8 @@ const HandlebarsMixin = () => foundry.applications.api.HandlebarsApplicationMixi
 /** Open the Melting Pot control panel (also exposed via the module API). */
 export function openPanel() {
   const existing = foundry.applications.instances.get("melting-pot-panel");
-  if ( existing ) existing.close();
-  else new (ensurePanelClass())().render({force: true});
+  if ( existing ) return existing.render({force: true}); // focus + refresh, never close
+  new (ensurePanelClass())().render({force: true});
 }
 
 /** The panel class is built on first use — foundry.applications.api is not
