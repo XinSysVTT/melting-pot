@@ -24,6 +24,13 @@
     "Title": "Melting Pot — Combat Automation",
     "MasterToggle": "Enable automation",
     "MasterToggleHint": "No turns are automated while this is off, regardless of per-actor opt-ins.",
+    "LethalGuard": "Lethal blow guard",
+    "LethalGuardHint": "Leave attacks that would drop a combatant to 0 health unconfirmed for the GM to resolve by hand.",
+    "Undo": "Undo AI block",
+    "Morale": "Nerve",
+    "MoraleHint": "Starting morale override (0-100). Empty = default 100.",
+    "MoraleImmune": "Fearless",
+    "MoraleImmuneHint": "Never loses morale — for mindless undead and loyal guardians.",
     "CombatantsHeader": "Combatants in the active encounter",
     "NoCombat": "No active encounter. Automation is configured per combatant below once combat starts; token opt-ins made here apply to the actor everywhere.",
     "SceneTokensHeader": "Tokens on the active scene",
@@ -38,6 +45,14 @@
     "Refresh": "Refresh",
     "OpenSettings": "Module Settings"
   },
+  "KEYB": {
+    "Toggle": "Toggle Automation",
+    "ToggleHint": "Flip the global automation master switch.",
+    "Force": "Force-Automate Current Turn",
+    "ForceHint": "Play the current combatant's turn right now, even if it is not opted in.",
+    "Undo": "Undo AI Block",
+    "UndoHint": "Restore all combatants to their state before the AI started acting."
+  },
   "NOTIFY": {
     "NotCrucible": "Melting Pot requires the Crucible game system and does nothing in this world.",
     "TurnStart": "Melting Pot is playing {name}'s turn…",
@@ -46,7 +61,9 @@
     "TurnError": "Automated turn for {name} failed: {message}",
     "NoToken": "{name} has no token on the scene; skipping automated turn.",
     "NoGrid": "Automated movement requires a square grid; movement skipped this turn.",
-    "ApNotSpent": "{action} on {name} did not spend Action Points — aborting the rest of the turn as a precaution."
+    "ApNotSpent": "{action} on {name} did not spend Action Points — aborting the rest of the turn as a precaution.",
+    "ActiveOwner": "{name} has an active player owner — refusing to automate.",
+    "LethalBlow": "☠ Lethal blow held: {actor}'s attack on {target} would drop them to 0 health. The strike is awaiting your confirmation in chat."
   },
   "CONTEXT": {
     "Configure": "Melting Pot: Configure Automation"

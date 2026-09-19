@@ -16,6 +16,7 @@ import {executePlan} from "./executor.js";
 import {moveTowards} from "./movement.js";
 import {stateFor} from "./morale.js";
 import {getMemory, recordTargetChoice, recordLastTarget} from "./memory.js";
+import {captureBlockState} from "./snapshot.js";
 import {delay} from "./utils.js";
 
 /** Serialized combat-boundary work: every hook handler queues here. */
@@ -25,7 +26,10 @@ let _boundaryChain = Promise.resolve();
 const _activeTurns = new Set();
 
 /** Safety cap on decisions per turn (also guards against zero-cost action loops). */
-const MAX_STEPS_PER_TURN = 10;
+function maxStepsPerTurn() {
+  const cap = Number(getSetting(SETTINGS.ACTION_CAP));
+  return (Number.isFinite(cap) && cap >= 1) ? cap : 10;
+}
 
 export function registerEngineHooks() {
   Hooks.on("combatStart", (combat) => {
@@ -46,6 +50,26 @@ function _enqueue(label, fn) {
     .then(fn)
     .catch(err => error(`boundary work "${label}" failed:`, err));
   return _boundaryChain;
+}
+
+/**
+ * GM override: play the current combatant's turn right now, regardless of its
+ * opt-in flag (keybinding / panel action). Skips only active-player owners.
+ * @returns {Promise<void>}
+ */
+export async function forceAutomateCurrentTurn() {
+  if ( !game.user.isGM ) return;
+  const combat = game.combat;
+  if ( combat?.started !== true ) return;
+  const combatant = combat.combatant;
+  const actor = combatant?.actor;
+  if ( !actor ) return;
+  if ( (combatant.players ?? []).some(u => u.active) ) {
+    ui.notifications.warn(game.i18n.format("NOTIFY.ActiveOwner", {name: actor.name}));
+    return;
+  }
+  captureBlockState(combat);
+  await runTurn(actor, combatant);
 }
 
 /* -------------------------------------------- */
@@ -85,6 +109,8 @@ async function maybeAutomateTurn(combat, source) {
 
   const started = performance.now();
   try {
+    // Safety snapshot: taken before the first automated turn of this combat
+    captureBlockState(combat);
     const timeoutMs = getSetting(SETTINGS.TURN_TIMEOUT);
     await Promise.race([
       runTurn(actor, combatant),
@@ -131,7 +157,7 @@ async function runTurn(actor, combatant) {
   let feetMoved = 0;
   const rejected = new Set(); // actions the system refused this turn — try something else
 
-  for ( let step = 0; step < MAX_STEPS_PER_TURN; step++ ) {
+  for ( let step = 0; step < maxStepsPerTurn(); step++ ) {
     if ( game.paused ) break;
     if ( compat.isDead(actor) || compat.isIncapacitated(actor) ) break;
     if ( compat.actionPoints(actor).value <= 0 ) break;
@@ -180,6 +206,7 @@ async function runTurn(actor, combatant) {
         recordLastTarget(memory, actor.id, plan.target.actor.id);
       }
       const outcome = await executePlan(actor, plan, {tokenDocument});
+      if ( outcome?.heldForConfirm ) break; // lethal blow held for the GM — end the turn here
       if ( outcome?.rejected ) {
         rejected.add(plan.actionId);
         continue; // try the next-best attack

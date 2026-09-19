@@ -7,7 +7,12 @@
     <input type="checkbox" name="debug" {{checked debug}}>
     Debug logging
   </label>
+  <label title="{{localize 'PANEL.LethalGuardHint'}}">
+    <input type="checkbox" name="lethalGuard" {{checked lethalGuard}}>
+    {{localize "PANEL.LethalGuard"}}
+  </label>
   <button type="button" data-action="refresh">{{localize "PANEL.Refresh"}}</button>
+  <button type="button" data-action="undo" {{#unless canUndo}}disabled{{/unless}}>{{localize "PANEL.Undo"}}</button>
 </div>
 
 <div class="mp-section">
@@ -32,6 +37,14 @@
           <option value="{{arch.id}}" {{#if (eq entry.archetype arch.id)}}selected{{/if}}>{{localize arch.label}}</option>
         {{/each}}
       </select>
+      <label class="mp-morale" title="{{localize 'PANEL.MoraleHint'}}">
+        {{localize "PANEL.Morale"}}
+        <input type="number" name="morale_{{entry.actorId}}" value="{{entry.morale}}" min="0" max="100" style="width: 52px" placeholder="—">
+      </label>
+      <label class="mp-automate" title="{{localize 'PANEL.MoraleImmuneHint'}}">
+        <input type="checkbox" name="mimmune_{{entry.actorId}}" {{checked entry.moraleImmune}}>
+        {{localize "PANEL.MoraleImmune"}}
+      </label>
       <label class="mp-automate">
         <input type="checkbox" name="auto_{{entry.actorId}}" {{checked entry.optedIn}}>
         {{localize "PANEL.Automate"}}

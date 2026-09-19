@@ -12,6 +12,8 @@ export const SETTINGS = {
   ANNOUNCE: "announceTurns",
   DEFAULT_ARCHETYPE: "defaultArchetype",
   MORALE: "morale",
+  ACTION_CAP: "actionCap",
+  LETHAL_GUARD: "lethalGuard",
   DEBUG: "debug"
 };
 
@@ -66,6 +68,25 @@ export function registerSettings() {
   game.settings.register(MODULE_ID, SETTINGS.MORALE, {
     name: "Morale & Retreats",
     hint: "Combatants lose nerve when wounded, when allies die, or when outnumbered. Wavering combatants hold ground; routing ones drop everything and flee.",
+    scope: "world",
+    config: false, // toggled from the control panel
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.ACTION_CAP, {
+    name: "Actions Per Turn",
+    hint: "Safety cap on how many steps the AI may take in a single turn.",
+    scope: "world",
+    config: false, // exposed through the control panel
+    type: Number,
+    default: 10,
+    range: {min: 1, max: 20, step: 1}
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.LETHAL_GUARD, {
+    name: "Lethal Blow Confirmation",
+    hint: "When an automated attack would drop a combatant to 0 health, leave the blow unconfirmed for the GM to resolve by hand (and pause the game).",
     scope: "world",
     config: false, // toggled from the control panel
     type: Boolean,

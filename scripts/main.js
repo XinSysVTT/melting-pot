@@ -3,12 +3,13 @@
  * Entry point: settings, UI, and engine wiring. All system API access lives in
  * compat.js; decision logic in decision.js; turn flow in engine.js.
  */
-import {MODULE_ID} from "./settings.js";
-import {registerSettings} from "./settings.js";
-import {registerEngineHooks} from "./engine.js";
+import {MODULE_ID, SETTINGS} from "./settings.js";
+import {registerSettings, setSetting, getSetting} from "./settings.js";
+import {registerEngineHooks, forceAutomateCurrentTurn} from "./engine.js";
 import {registerReactionHooks} from "./reaction.js";
 import {registerMoraleHooks} from "./morale.js";
 import {registerMemoryHooks} from "./memory.js";
+import {restoreBlockState} from "./snapshot.js";
 import {registerUIHooks} from "./ui.js";
 import {isCrucible} from "./compat.js";
 import {log, warn} from "./logger.js";
@@ -20,8 +21,40 @@ Hooks.once("init", () => {
   registerMoraleHooks();
   registerMemoryHooks();
   registerUIHooks();
+  registerKeybindings();
   log(`initialising (module ${MODULE_ID})`);
 });
+
+function registerKeybindings() {
+  game.keybindings.register(MODULE_ID, "toggleAutomation", {
+    name: "KEYB.Toggle",
+    hint: "KEYB.ToggleHint",
+    restricted: true,
+    default: [],
+    onDown: async () => {
+      const next = !getSetting(SETTINGS.ENABLE);
+      await setSetting(SETTINGS.ENABLE, next);
+      log("master switch →", next);
+    }
+  });
+  game.keybindings.register(MODULE_ID, "forceAutomateTurn", {
+    name: "KEYB.Force",
+    hint: "KEYB.ForceHint",
+    restricted: true,
+    default: [],
+    onDown: () => forceAutomateCurrentTurn()
+  });
+  game.keybindings.register(MODULE_ID, "undoBlock", {
+    name: "KEYB.Undo",
+    hint: "KEYB.UndoHint",
+    restricted: true,
+    default: [],
+    onDown: async () => {
+      const result = await restoreBlockState(game.combat);
+      ui.notifications.info(`Melting Pot: restored ${result.restored} combatants.`);
+    }
+  });
+}
 
 Hooks.once("ready", () => {
   if ( !isCrucible() ) {

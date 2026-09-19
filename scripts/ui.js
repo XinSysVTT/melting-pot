@@ -5,8 +5,9 @@
  */
 import {MODULE_ID, getSetting, setSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
-import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride} from "./config.js";
+import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride, moraleOverride, setMoraleOverride, moraleImmune, setMoraleImmune} from "./config.js";
 import {ARCHETYPES} from "./archetypes.js";
+import {hasSnapshot, restoreBlockState} from "./snapshot.js";
 import {log} from "./logger.js";
 
 const ApplicationV2 = () => foundry.applications.api.ApplicationV2;
@@ -52,7 +53,8 @@ class MeltingPotPanel extends HandlebarsMixin(ApplicationV2) {
     },
     actions: {
       refresh: MeltingPotPanel.#onRefresh,
-      toggleMaster: MeltingPotPanel.#onToggleMaster
+      toggleMaster: MeltingPotPanel.#onToggleMaster,
+      undo: MeltingPotPanel.#onUndo
     }
   };
 
@@ -65,17 +67,26 @@ class MeltingPotPanel extends HandlebarsMixin(ApplicationV2) {
     const context = await super._prepareContext(_options);
     context.enabled = getSetting(SETTINGS.ENABLE);
     context.debug = getSetting(SETTINGS.DEBUG);
+    context.lethalGuard = getSetting(SETTINGS.LETHAL_GUARD);
+    context.canUndo = hasSnapshot(game.combat);
     context.archetypes = Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label}));
     context.combatActive = !!game.combat?.started;
     context.entries = buildEntries();
     return context;
   }
 
+  static async #onUndo() {
+    const result = await restoreBlockState(game.combat);
+    log("undo:", result);
+    ui.notifications.info(`Melting Pot: restored ${result.restored} combatants.`);
+    this.render({force: true});
+  }
+
   static async #onSubmit(_event, _form, formData) {
     const data = formData.object;
     const actorIds = new Set();
     for ( const key of Object.keys(data) ) {
-      const match = /^(?:auto|arch)_(.+)$/.exec(key);
+      const match = /^(?:auto|arch|morale|mimmune)_(.+)$/.exec(key);
       if ( match ) actorIds.add(match[1]);
     }
     for ( const actorId of actorIds ) {
@@ -83,9 +94,12 @@ class MeltingPotPanel extends HandlebarsMixin(ApplicationV2) {
       if ( !actor ) continue;
       await setOptIn(actor, data[`auto_${actorId}`] === "on" || data[`auto_${actorId}`] === true);
       await setArchetypeOverride(actor, data[`arch_${actorId}`] ?? "auto");
+      await setMoraleOverride(actor, data[`morale_${actorId}`] ?? "");
+      await setMoraleImmune(actor, data[`mimmune_${actorId}`] === "on" || data[`mimmune_${actorId}`] === true);
     }
     await setSetting(SETTINGS.ENABLE, data.enabled === "on" || data.enabled === true);
     await setSetting(SETTINGS.DEBUG, data.debug === "on" || data.debug === true);
+    await setSetting(SETTINGS.LETHAL_GUARD, data.lethalGuard === "on" || data.lethalGuard === true);
     log("configuration saved");
     this.render({force: true});
   }
@@ -126,7 +140,9 @@ function buildEntries() {
       dispositionKey: key,
       dispositionLabel: `PANEL.Disposition.${key}`,
       optedIn: isOptedIn(actor),
-      archetype: archetypeOverride(actor)
+      archetype: archetypeOverride(actor),
+      morale: moraleOverride(actor) ?? "",
+      moraleImmune: moraleImmune(actor)
     });
   };
 

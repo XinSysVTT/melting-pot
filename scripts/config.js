@@ -21,3 +21,26 @@ export async function setArchetypeOverride(actor, value) {
   if ( !value || (value === "auto") ) return actor.unsetFlag(MODULE_ID, "archetype");
   return actor.setFlag(MODULE_ID, "archetype", value);
 }
+
+/** Starting morale override (number 0-100, or null when unset). */
+export function moraleOverride(actor) {
+  const v = actor?.getFlag(MODULE_ID, "morale");
+  return Number.isFinite(v) ? v : null;
+}
+
+export async function setMoraleOverride(actor, value) {
+  const n = Number(value);
+  if ( (value === "") || (value === null) || (value === undefined) || !Number.isFinite(n) ) {
+    return actor.unsetFlag(MODULE_ID, "morale");
+  }
+  return actor.setFlag(MODULE_ID, "morale", Math.min(Math.max(n, 0), 100));
+}
+
+export function moraleImmune(actor) {
+  return actor?.getFlag(MODULE_ID, "moraleImmune") === true;
+}
+
+export async function setMoraleImmune(actor, value) {
+  if ( value ) return actor.setFlag(MODULE_ID, "moraleImmune", true);
+  return actor.unsetFlag(MODULE_ID, "moraleImmune");
+}
