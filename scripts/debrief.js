@@ -7,7 +7,7 @@
  */
 import {MODULE_ID, getSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
-import {takePoolLoss, attackerForLoss} from "./attribution.js";
+import {onPoolLoss} from "./attribution.js";
 import {log} from "./logger.js";
 
 let ledger = {combatId: null, damageDealt: new Map(), kills: []};
@@ -21,28 +21,20 @@ function currentLedger() {
 }
 
 export function registerDebriefHooks() {
-  Hooks.on("updateActor", (actor, change) => {
-    if ( !change?.system?.resources || !game.combat?.started ) return;
-    _track(actor);
-  });
+  onPoolLoss((actor, lost, attacker) => _track(actor, lost, attacker));
   Hooks.on("deleteCombat", (combat) => {
     if ( getSetting(SETTINGS.DEBRIEF) ) _whisperDebrief(combat);
     ledger = {combatId: null, damageDealt: new Map(), kills: []};
   });
 }
 
-/** Track a combatant's health; attribute losses to the most recent hostile actor. */
-function _track(actor) {
+/** Record damage dealt and downs for the debrief. */
+function _track(actor, lost, attacker) {
   const book = currentLedger();
-  const pool = actor.resources?.health;
-  const lost = takePoolLoss(actor, pool);
-  if ( lost > 0 ) {
-    const attacker = attackerForLoss(actor, lost);
-    if ( attacker ) {
-      const dealt = book.damageDealt.get(attacker.id) ?? {name: attacker.name, total: 0};
-      dealt.total += lost;
-      book.damageDealt.set(attacker.id, dealt);
-    }
+  if ( lost > 0 && attacker ) {
+    const dealt = book.damageDealt.get(attacker.id) ?? {name: attacker.name, total: 0};
+    dealt.total += lost;
+    book.damageDealt.set(attacker.id, dealt);
   }
   if ( compat.isDead(actor) && !book.kills.some(k => k.id === actor.id) ) {
     book.kills.push({id: actor.id, name: actor.name});

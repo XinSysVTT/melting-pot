@@ -90,6 +90,10 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Group actors: safely skipped by automation and perception (no crashes; member-level automation deferred until the system's group-combatant workflow is clearer).
 - ⏳ Summons: the classified `summon` path is dormant — Crucible 0.10.2 ships no iconic summon spells to test with. Will light up when system content exists.
 
+## Review fixes (0.8.x)
+
+An external code review (post-0.8.0) found and this release fixed: a ReferenceError in the turn loop ('getMemory(combat)' referencing an out-of-scope binding — regressed in the 0.8.0 refactor and missed because engine.js has no unit coverage), a NaN morale path that persisted corrupted flags, duplicate setting registration, a destructive shared attribution baseline that starved grudge/debrief tracking, the lethal-blow guard checking the attack roll instead of the resolved damage record, token x/y treated as center when it is the top-left corner (verified live), and several smaller items. The attribution pipeline is now a single dispatcher with registered consumers.
+
 ## Testing & development
 
 - `npm test` runs 59 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, and movement planning — via `tests/helpers/mock.mjs`, a Foundry-globals mock.

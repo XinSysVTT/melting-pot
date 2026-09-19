@@ -1,26 +1,66 @@
 /**
  * Melting Pot — damage attribution.
  *
- * Single source of truth for "who hurt whom": one health-delta registry per actor and
- * one recent-hostile-attacker scan over Crucible action chat messages. Consumers:
- * memory.js (grudges), morale.js (nerve damage), debrief.js (damage MVP).
+ * SINGLE source of truth for "who hurt whom": one updateActor hook computes each
+ * actor's pool loss exactly once per tick and dispatches it to registered listeners
+ * (morale, memory/grudges, debrief). Consumers must not read pools themselves —
+ * a destructive per-consumer baseline is what caused the 0.8.0 regression where
+ * only the first registered consumer ever saw damage.
+ *
+ * Pool selection: wounds for reserve-pool actors (heroes, Important adversaries),
+ * health for everyone else. Baselines seed at combat start and clear at combat end.
  */
+import * as compat from "./compat.js";
+import {debug} from "./logger.js";
 
 const ATTRIBUTION_WINDOW_MS = 12000;
-import * as compat from "./compat.js";
+const listeners = [];
 const lastHealth = new Map(); // actorId → {value, max}
 
 /**
- * Track a resource pool delta for an actor. Returns the positive loss since the
- * previous update (0 when the pool grew or there is no baseline yet).
- * @param {CrucibleActor} actor
- * @param {{value: number, max: number}} pool  the pool to watch (health, or wounds for reserve actors)
- * @returns {number}
+ * Register a pool-loss listener.
+ * @param {(actor, lost: number, attacker: CrucibleActor|null) => void} fn
  */
-export function takePoolLoss(actor, pool) {
-  const key = actor.id;
-  const previous = lastHealth.get(key);
-  lastHealth.set(key, {value: pool?.value ?? 0, max: pool?.max ?? 0});
+export function onPoolLoss(fn) {
+  listeners.push(fn);
+}
+
+export function registerAttributionHooks() {
+  Hooks.on("updateActor", (actor, change) => {
+    if ( !change?.system?.resources || !game.combat?.started ) return;
+    const pool = activePool(actor);
+    const lost = takePoolLoss(actor, pool);
+    if ( lost <= 0 ) return;
+    const attacker = recentHostileAttacker(actor);
+    debug(`attribution: ${actor.name} lost ${lost} ${pool === actor.resources?.wounds ? "wounds" : "health"}${attacker ? ` → ${attacker.name}` : ""}`);
+    for ( const fn of listeners ) {
+      try { fn(actor, lost, attacker); }
+      catch (err) { debug("attribution listener failed:", err); }
+    }
+  });
+  // Seed baselines when a combat starts; clear when it ends (prevents stale
+  // baselines from a previous encounter swallowing the first hit of the next one)
+  Hooks.on("combatStart", (combat) => {
+    lastHealth.clear();
+    for ( const c of combat.combatants ) seedActor(c.actor);
+  });
+  Hooks.on("deleteCombat", () => lastHealth.clear());
+}
+
+function activePool(actor) {
+  const reserve = actor.system?.usesReserveResources === true;
+  return reserve ? actor.resources?.wounds : actor.resources?.health;
+}
+
+function seedActor(actor) {
+  const pool = activePool(actor);
+  if ( pool ) lastHealth.set(actor.id, {value: pool.value ?? 0, max: pool.max ?? 0});
+}
+
+/** Compare the pool's current value against the baseline; returns the positive loss. */
+function takePoolLoss(actor, pool) {
+  const previous = lastHealth.get(actor.id);
+  lastHealth.set(actor.id, {value: pool?.value ?? 0, max: pool?.max ?? 0});
   if ( !previous ) return 0;
   return Math.max(previous.value - (pool?.value ?? 0), 0);
 }
@@ -38,10 +78,4 @@ export function recentHostileAttacker(victim) {
     if ( compat.isHostileTowards(attacker, victim) ) return attacker;
   }
   return null;
-}
-
-/** Who most plausibly dealt the pool loss the caller just measured. */
-export function attackerForLoss(victim, lost) {
-  if ( lost <= 0 ) return null;
-  return recentHostileAttacker(victim);
 }

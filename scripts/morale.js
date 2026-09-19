@@ -15,7 +15,7 @@
  */
 import {MODULE_ID, getSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
-import {takePoolLoss} from "./attribution.js";
+import {onPoolLoss} from "./attribution.js";
 import {TUNING} from "./tuning.js";
 import {say as sayLine} from "./dialogue.js";
 import {debug} from "./logger.js";
@@ -102,11 +102,10 @@ async function adjust(actor, delta, reason) {
 /* -------------------------------------------- */
 
 export function registerMoraleHooks() {
-  // Damage taken & deaths
-  Hooks.on("updateActor", (actor, change) => {
-    const res = change?.system?.resources;
-    if ( !res || !game.combat?.started ) return;
-    _trackDamage(actor);
+  // Damage → nerve loss is dispatched by attribution.js
+  onPoolLoss((actor, lost) => _trackDamage(actor, lost));
+  Hooks.on("updateActor", (actor) => {
+    if ( !game.combat?.started ) return;
     _trackDeath(actor);
   });
   // Per-round adjustments at turn boundaries
@@ -121,18 +120,16 @@ export function registerMoraleHooks() {
   });
 }
 
-/** Track pool deltas per actor; large relative losses hit morale hardest.
+/** Nerve damage scales with the fraction of the pool lost.
  * Reserve-pool actors (heroes, Important adversaries) measure damage in wounds —
  * losing health is just losing stamina, not nerve. */
-async function _trackDamage(actor) {
-  if ( !actor?.resources ) return;
+async function _trackDamage(actor, lost) {
+  if ( !actor?.resources || !(lost > 0) ) return;
   const reserve = actor.system?.usesReserveResources === true;
   const pool = reserve ? actor.resources.wounds : actor.resources.health;
-  const lost = takePoolLoss(actor, pool);
-  if ( lost <= 0 ) return;
   const poolMax = pool?.max ?? 0;
   const fraction = poolMax > 0 ? Math.min(lost / poolMax, 1) : 0;
-  const delta = -Math.round(TUNING.moraleDamageBase + TUNING.moraleDamageScale * fraction);
+  const delta = -Math.round(TUNING.morale.damageBase + TUNING.morale.damageScale * fraction);
   await adjust(actor, delta, `took ${lost} ${reserve ? "wounds" : "damage"}`);
 }
 
@@ -185,7 +182,7 @@ async function _perRoundAdjustments(combat) {
     } else {
       const current = stateFor(actor);
       const ceiling = startingMorale(actor);
-      if ( current && (current.level < ceiling) && (current.level > 0) ) {
+      if ( current && (current.level < ceiling) ) {
         await adjust(actor, +TUNING.morale.regenPerRound, `steady round`);
       }
     }

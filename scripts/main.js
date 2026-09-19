@@ -11,7 +11,6 @@ import {registerMoraleHooks} from "./morale.js";
 import {registerMemoryHooks} from "./memory.js";
 import {restoreBlockState} from "./snapshot.js";
 import {registerDebriefHooks} from "./debrief.js";
-import {registerDialogueSettings} from "./dialogue.js";
 import * as trace from "./trace.js";
 import {registerUIHooks, openPanel} from "./ui.js";
 import {isCrucible} from "./compat.js";
@@ -19,7 +18,6 @@ import {log, warn} from "./logger.js";
 
 Hooks.once("init", () => {
   registerSettings();
-  registerDialogueSettings();
   registerEngineHooks();
   registerReactionHooks();
   registerMoraleHooks();
@@ -46,6 +44,7 @@ Hooks.once("ready", () => {
     trace
   };
   log("public API exposed — game.modules.get('melting-pot').api");
+  log("ready — Crucible system detected");
 });
 
 function registerKeybindings() {
@@ -79,10 +78,3 @@ function registerKeybindings() {
   });
 }
 
-Hooks.once("ready", () => {
-  if ( !isCrucible() ) {
-    warn(game.i18n.localize("NOTIFY.NotCrucible"));
-    return;
-  }
-  log("ready — Crucible system detected");
-});

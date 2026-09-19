@@ -9,7 +9,7 @@
  * State lives in a module-level store keyed to the combat id; it resets when a new
  * combat starts and survives page reloads only within the session.
  */
-import {takePoolLoss, attackerForLoss} from "./attribution.js";
+import {onPoolLoss} from "./attribution.js";
 import {debug} from "./logger.js";
 
 let store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set()};
@@ -59,23 +59,14 @@ export function recordLastTarget(memory, actorId, targetActorId) {
 }
 
 export function registerMemoryHooks() {
-  Hooks.on("updateActor", (actor, change) => {
-    if ( !change?.system?.resources || !game.combat?.started ) return;
-    _attributeDamage(actor);
-  });
+  onPoolLoss((actor, lost, attacker) => _recordGrudge(actor, lost, attacker));
   Hooks.on("deleteCombat", () => { store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set()}; });
 }
 
-/** On a health decrease, blame the hostile actor from the most recent action message. */
-function _attributeDamage(victim) {
-  const reserve = victim.system?.usesReserveResources === true;
-  const pool = reserve ? victim.resources?.wounds : victim.resources?.health;
-  const lost = takePoolLoss(victim, pool);
-  if ( lost <= 0 ) return;
-
-  const memory = getMemory(game.combat);
-  const attacker = attackerForLoss(victim, lost);
+/** Record a grudge entry against the attacker. */
+function _recordGrudge(victim, lost, attacker) {
   if ( !attacker ) return debug(`memory: ${victim.name} lost ${lost} hp (attacker unknown)`);
+  const memory = getMemory(game.combat);
   const grudgeMap = memory.grudges.get(victim.id) ?? new Map();
   grudgeMap.set(attacker.id, (grudgeMap.get(attacker.id) ?? 0) + lost);
   memory.grudges.set(victim.id, grudgeMap);

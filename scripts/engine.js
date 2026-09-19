@@ -178,7 +178,7 @@ async function runTurn(actor, combatant) {
     if ( !snap ) break;
 
     const moraleState = stateFor(actor);
-    const memory = getMemory(combat);
+    const memory = getMemory(game.combat);
     const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory});
     if ( !plan ) break;
 
@@ -225,6 +225,8 @@ async function runTurn(actor, combatant) {
         continue; // try the next-best attack
       }
       actionsTaken++;
+      // A self-buff counts as spent only once it actually went through
+      if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${actor.id}:${plan.actionId}`);
       // Kill callout
       if ( plan.target?.actor && compat.isDead(plan.target.actor) ) sayLine(tokenDocument, "kill", 0.6);
       const after = compat.actionPoints(actor).value;

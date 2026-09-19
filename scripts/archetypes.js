@@ -58,9 +58,9 @@ export const ARCHETYPES = {
  * @param {CrucibleActor} actor
  * @returns {object} a profile from ARCHETYPES (always resolves to a concrete one)
  */
-export function resolveArchetype(actor) {
+export function resolveArchetype(actor, spells = null) {
   const override = archetypeOverride(actor);
-  const chosen = (override !== "auto") ? override : inferArchetype(actor);
+  const chosen = (override !== "auto") ? override : inferArchetype(actor, spells);
   const profile = ARCHETYPES[chosen] ?? ARCHETYPES[worldDefault()];
   debug("profile", actor.name, "→", profile.id, `(override=${override})`);
   return profile;
@@ -76,8 +76,9 @@ function worldDefault() {
  * Infer a profile from the actor's offensive options: any attack spell with real
  * range or any equipped ranged weapon → artillery (keep distance), otherwise brute.
  */
-export function inferArchetype(actor) {
-  const rangedSpells = compat.spellActions(actor).filter(a =>
+export function inferArchetype(actor, spells = null) {
+  const knownSpells = spells ?? compat.spellActions(actor);
+  const rangedSpells = knownSpells.filter(a =>
     a.usage?.isAttack && Number.isFinite(a.range?.maximum) && (a.range.maximum >= 10));
   if ( rangedSpells.length ) return "artillery";
   const ranged = compat.equippedWeapons(actor).some(w => {

@@ -32,7 +32,7 @@ const UNSUPPORTED = new Set([
 /** Feet within which a non-ranged attack is considered in range (adjacent-ish). */
 function meleeRangeFeet() {
   const {size, distance} = compat.gridInfo();
-  return distance * 1.6;
+  return distance * TUNING.movement.meleeRangeFactor;
 }
 
 /** Important adversaries and elite/boss ranks fight like bosses. */
@@ -56,10 +56,11 @@ function buildBehaviorContext(actor, snap, ctx) {
   const ap = compat.actionPoints(actor).value;
   const registryActions = Object.values(compat.actions(actor) ?? {});
   const spells = compat.spellActions(actor);
+  void registryActions;
   return {
     actor,
     snap,
-    profile: resolveArchetype(actor),
+    profile: resolveArchetype(actor, spells),
     ap,
     budgetFeet: ctx.budgetFeet ?? 0,
     rejected: ctx.rejected ?? new Set(),
@@ -188,7 +189,13 @@ function selectAttack(b, target) {
     // effect area, otherwise the focus cost is wasted on a single victim
     if ( compat.spellKind(action) === "region" ) {
       const radius = Number.isFinite(action.target?.size) ? action.target.size : TUNING.support.aoeDefaultRadius;
-      const near = b.enemies.filter(e => Math.abs(e.distanceFeet - target.distanceFeet) <= radius).length;
+      const near = b.enemies.filter(e => {
+        if ( target.tokenDocument && e.tokenDocument && compat.distanceFeet ) {
+          try { return compat.distanceFeet(target.tokenDocument, e.tokenDocument) <= radius; }
+          catch { return Math.abs(e.distanceFeet - target.distanceFeet) <= radius; }
+        }
+        return Math.abs(e.distanceFeet - target.distanceFeet) <= radius;
+      }).length;
       if ( near < TUNING.support.aoeMinCluster ) continue;
     }
 

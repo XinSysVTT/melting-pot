@@ -41,6 +41,7 @@ export function snapshot(actor) {
     const other = doc.actor;
     if ( !other || (other === actor) ) continue;
     if ( other.type === "group" ) continue; // group aggregates are not individual combatants
+    if ( doc.hidden === true ) continue; // undetected creatures cannot be perceived
     const disposition = compat.dispositionTowards(actor, other);
     if ( disposition === D.SECRET ) continue;
     const entry = {

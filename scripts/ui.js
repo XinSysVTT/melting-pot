@@ -17,7 +17,97 @@ const HandlebarsMixin = () => foundry.applications.api.HandlebarsApplicationMixi
 export function openPanel() {
   const existing = foundry.applications.instances.get("melting-pot-panel");
   if ( existing ) existing.close();
-  else new MeltingPotPanel().render({force: true});
+  else new (ensurePanelClass())().render({force: true});
+}
+
+/** The panel class is built on first use — foundry.applications.api is not
+ *  populated when module scripts evaluate during early boot. */
+let MeltingPotPanel = null;
+function ensurePanelClass() {
+  if ( MeltingPotPanel ) return MeltingPotPanel;
+
+  const AppV2 = foundry.applications.api.ApplicationV2;
+  const WithHandlebars = foundry.applications.api.HandlebarsApplicationMixin;
+  MeltingPotPanel = class MeltingPotPanel extends WithHandlebars(AppV2) {
+
+    static DEFAULT_OPTIONS = {
+      id: "melting-pot-panel",
+      tag: "form",
+      window: {
+        title: "PANEL.Title",
+        contentClasses: ["melting-pot-panel"]
+      },
+      position: {width: 560},
+      form: {
+        handler: MeltingPotPanel.#onSubmit,
+        closeOnSubmit: false
+      },
+      actions: {
+        refresh: MeltingPotPanel.#onRefresh,
+        toggleMaster: MeltingPotPanel.#onToggleMaster,
+        undo: MeltingPotPanel.#onUndo
+      }
+    };
+
+    static PARTS = {
+      form: {template: "modules/melting-pot/templates/panel.hbs"}
+    };
+
+    /** @inheritDoc */
+    async _prepareContext(_options) {
+      const context = await super._prepareContext(_options);
+      context.enabled = getSetting(SETTINGS.ENABLE);
+      context.debug = getSetting(SETTINGS.DEBUG);
+      context.lethalGuard = getSetting(SETTINGS.LETHAL_GUARD);
+      context.canUndo = hasSnapshot(game.combat);
+      context.archetypes = Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label}));
+      context.combatActive = !!game.combat?.started;
+      context.entries = buildEntries();
+      return context;
+    }
+
+    static async #onSubmit(_event, _form, formData) {
+      const data = formData.object;
+      const actorIds = new Set();
+      for ( const key of Object.keys(data) ) {
+        const match = /^(?:auto|arch|morale|mimmune)_(.+)$/.exec(key);
+        if ( match ) actorIds.add(match[1]);
+      }
+      for ( const actorId of actorIds ) {
+        const actor = game.actors.get(actorId);
+        if ( !actor ) continue;
+        await setOptIn(actor, data[`auto_${actorId}`] === "on" || data[`auto_${actorId}`] === true);
+        await setArchetypeOverride(actor, data[`arch_${actorId}`] ?? "auto");
+        await setMoraleOverride(actor, data[`morale_${actorId}`] ?? "");
+        await setMoraleImmune(actor, data[`mimmune_${actorId}`] === "on" || data[`mimmune_${actorId}`] === true);
+      }
+      await setSetting(SETTINGS.ENABLE, data.enabled === "on" || data.enabled === true);
+      await setSetting(SETTINGS.DEBUG, data.debug === "on" || data.debug === true);
+      await setSetting(SETTINGS.LETHAL_GUARD, data.lethalGuard === "on" || data.lethalGuard === true);
+      log("configuration saved");
+      this.render({force: true});
+    }
+
+    static async #onRefresh() {
+      this.render({force: true});
+    }
+
+    static async #onUndo() {
+      const result = await restoreBlockState(game.combat);
+      log("undo:", result);
+      ui.notifications.info(`Melting Pot: restored ${result.restored} combatants.`);
+      this.render({force: true});
+    }
+
+    static async #onToggleMaster() {
+      const next = !getSetting(SETTINGS.ENABLE);
+      await setSetting(SETTINGS.ENABLE, next);
+      log("master switch →", next);
+      this.render({force: true});
+    }
+  };
+
+  return MeltingPotPanel;
 }
 
 export function registerUIHooks() {
@@ -32,95 +122,10 @@ export function registerUIHooks() {
       button: true,
       visible: game.user.isGM,
       onChange: () => {
-        const existing = foundry.applications.instances.get("melting-pot-panel");
-        if ( existing ) existing.close();
-        else new MeltingPotPanel().render({force: true});
+        openPanel();
       }
     };
   });
-}
-
-/* -------------------------------------------- */
-/*  Control panel                               */
-/* -------------------------------------------- */
-
-class MeltingPotPanel extends HandlebarsMixin(ApplicationV2) {
-
-  static DEFAULT_OPTIONS = {
-    id: "melting-pot-panel",
-    tag: "form",
-    window: {
-      title: "PANEL.Title",
-      contentClasses: ["melting-pot-panel"]
-    },
-    position: {width: 520},
-    form: {
-      handler: MeltingPotPanel.#onSubmit,
-      closeOnSubmit: false
-    },
-    actions: {
-      refresh: MeltingPotPanel.#onRefresh,
-      toggleMaster: MeltingPotPanel.#onToggleMaster,
-      undo: MeltingPotPanel.#onUndo
-    }
-  };
-
-  static PARTS = {
-    form: {template: "modules/melting-pot/templates/panel.hbs"}
-  };
-
-  /** @inheritDoc */
-  async _prepareContext(_options) {
-    const context = await super._prepareContext(_options);
-    context.enabled = getSetting(SETTINGS.ENABLE);
-    context.debug = getSetting(SETTINGS.DEBUG);
-    context.lethalGuard = getSetting(SETTINGS.LETHAL_GUARD);
-    context.canUndo = hasSnapshot(game.combat);
-    context.archetypes = Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label}));
-    context.combatActive = !!game.combat?.started;
-    context.entries = buildEntries();
-    return context;
-  }
-
-  static async #onUndo() {
-    const result = await restoreBlockState(game.combat);
-    log("undo:", result);
-    ui.notifications.info(`Melting Pot: restored ${result.restored} combatants.`);
-    this.render({force: true});
-  }
-
-  static async #onSubmit(_event, _form, formData) {
-    const data = formData.object;
-    const actorIds = new Set();
-    for ( const key of Object.keys(data) ) {
-      const match = /^(?:auto|arch|morale|mimmune)_(.+)$/.exec(key);
-      if ( match ) actorIds.add(match[1]);
-    }
-    for ( const actorId of actorIds ) {
-      const actor = game.actors.get(actorId);
-      if ( !actor ) continue;
-      await setOptIn(actor, data[`auto_${actorId}`] === "on" || data[`auto_${actorId}`] === true);
-      await setArchetypeOverride(actor, data[`arch_${actorId}`] ?? "auto");
-      await setMoraleOverride(actor, data[`morale_${actorId}`] ?? "");
-      await setMoraleImmune(actor, data[`mimmune_${actorId}`] === "on" || data[`mimmune_${actorId}`] === true);
-    }
-    await setSetting(SETTINGS.ENABLE, data.enabled === "on" || data.enabled === true);
-    await setSetting(SETTINGS.DEBUG, data.debug === "on" || data.debug === true);
-    await setSetting(SETTINGS.LETHAL_GUARD, data.lethalGuard === "on" || data.lethalGuard === true);
-    log("configuration saved");
-    this.render({force: true});
-  }
-
-  static async #onRefresh() {
-    this.render({force: true});
-  }
-
-  static async #onToggleMaster(event) {
-    const next = !getSetting(SETTINGS.ENABLE);
-    await setSetting(SETTINGS.ENABLE, next);
-    log("master switch →", next);
-    this.render({force: true});
-  }
 }
 
 /* -------------------------------------------- */

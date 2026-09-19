@@ -341,9 +341,11 @@ export async function moveTokenTo(tokenDocument, x, y) {
       if ( ok ) return true;
       return false; // blocked — do not teleport through the obstruction
     } catch (err) {
-      console.warn("[melting-pot] TokenDocument#move failed, falling back to update:", err);
+      console.warn("[melting-pot] TokenDocument#move failed — not teleporting as a fail-safe:", err);
+      return false;
     }
   }
+  // Legacy path only: no move() API available
   await tokenDocument.update({x, y});
   return true;
 }

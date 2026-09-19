@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {makeActor, makeCombat, makeToken} from "./helpers/mock.mjs";
 
 import {getMemory, recordTargetChoice, sharedCount, grudge, lastTarget, recordLastTarget} from "../scripts/memory.js";
-import {takePoolLoss, attackerForLoss, recentHostileAttacker} from "../scripts/attribution.js";
+import {recentHostileAttacker} from "../scripts/attribution.js";
 
 describe("memory: store lifecycle", () => {
   test("a new combat resets the store", () => {
@@ -41,7 +41,6 @@ describe("memory: grudges", () => {
   test("grudge accumulates per attacker", () => {
     const c = makeCombat([]);
     const m = getMemory(c);
-    recordLastTarget(m, "v", "x"); // warm the store
     m.grudges.set("victim", new Map([["attacker-a", 9]]));
     assert.equal(grudge(m, "victim", "attacker-a"), 9);
     assert.equal(grudge(m, "victim", "attacker-b"), 0);
@@ -55,17 +54,7 @@ describe("memory: grudges", () => {
   });
 });
 
-describe("attribution: pool losses", () => {
-  test("takePoolLoss reports the loss since the previous update", () => {
-    const actor = makeActor({name: "V", hp: [50, 70]});
-    actor.resources.health.value = 50;
-    assert.equal(takePoolLoss(actor, actor.resources.health), 0); // baseline
-    actor.resources.health.value = 38;
-    assert.equal(takePoolLoss(actor, actor.resources.health), 12);
-    actor.resources.health.value = 40; // healed up
-    assert.equal(takePoolLoss(actor, actor.resources.health), 0);
-  });
-
+describe("attribution: hostile attacker scan", () => {
   test("recentHostileAttacker finds the hostile speaker of the latest action", () => {
     const victim = makeActor({name: "Victim", hp: [50, 70], disposition: 1});
     const attacker = makeActor({name: "Foe", hp: [50, 70], disposition: -1});

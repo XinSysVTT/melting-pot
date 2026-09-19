@@ -97,7 +97,7 @@ async function _attemptReactiveStrike(watcher, watcherDoc, mover) {
 
     debug(`reaction: ${watcher.name} strikes at ${mover.name} for leaving engagement`);
     await compat.useAction(watcher, "reactiveStrike", {tokenDocument: watcherDoc, forcedTargets: [mover]});
-    const pending = compat.latestActionMessage(watcher) ?? compat.pendingActionMessage();
+    const pending = compat.latestActionMessage(watcher); // actor-scoped only
     if ( pending ) await compat.confirmActionMessage(pending);
   } catch (err) {
     debug(`reaction strike failed (${watcher.name} → ${mover.name}):`, err);

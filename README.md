@@ -4,7 +4,13 @@ A heuristic combat AI for the [Crucible](https://foundryvtt.com/packages/crucibl
 
 The GM can opt in **any** combatant — hostile, neutral, or friendly, NPC or PC — and the module plays that combatant's turns from the GM client: positioning, target selection, attacks, and Action Point management.
 
-> **Status: MVP (0.1.x).** Core turns are implemented (move + attack + defend). Reactions, spells/talents, morale, and combat dialogue are planned — see the roadmap below.
+> **Status: 0.8.x.** Full automated turns: movement, target selection (grudges + team spreading), attacks and spells (heals, buffs, AOE discipline), reactive strikes, morale with wavering/routing, lethal-blow guard, undo snapshots, combat dialogue, and a post-combat debrief. See ROADMAP.md for verified vs deferred.
+
+## Known limitations
+
+- Automated movement requires a square grid; hex/gridless scenes attack in place only.
+- Undo restores positions and resource pools — active effects and chat narration from the undone actions remain.
+- Undetected (hidden) tokens are ignored by the AI.
 
 ## Requirements
 

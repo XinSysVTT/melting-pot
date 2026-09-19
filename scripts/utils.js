@@ -29,9 +29,13 @@ export function sameCell(a, b) {
   return (a.col === b.col) && (a.row === b.row);
 }
 
-/** Token center pixel point. Since Foundry v12, TokenDocument#x/y represent the token center. */
+/** Token center pixel point. TokenDocument#x/y is the token top-left corner
+ *  (verified against live v14: doc 2470 vs placeable center 2510 for width 4). */
 export function tokenCenter(tokenDocument) {
-  return {x: tokenDocument?.x ?? 0, y: tokenDocument?.y ?? 0};
+  const size = canvas?.dimensions?.size ?? 100;
+  const halfW = ((tokenDocument?.width ?? 1) * size) / 2;
+  const halfH = ((tokenDocument?.height ?? tokenDocument?.width ?? 1) * size) / 2;
+  return {x: (tokenDocument?.x ?? 0) + halfW, y: (tokenDocument?.y ?? 0) + halfH};
 }
 
 /** Neighboring cells (8-way) around a cell. */

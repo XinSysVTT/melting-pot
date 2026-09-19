@@ -5,7 +5,7 @@
  * (core Foundry bubbles — no third-party module required). One line max per turn,
  * gated by a frequency setting and a per-combat cooldown so it never spams.
  */
-import {MODULE_ID, getSetting, SETTINGS} from "./settings.js";
+import {getSetting, SETTINGS} from "./settings.js";
 import {debug} from "./logger.js";
 
 /** Phrases by context. Deliberately generic — the GM's world supplies the flavor. */
@@ -43,26 +43,6 @@ export function say(tokenDocument, context, roll = 1.0) {
   } catch (err) {
     debug("dialogue failed:", err);
   }
-}
-
-export function registerDialogueSettings() {
-  game.settings.register(MODULE_ID, SETTINGS.DIALOGUE, {
-    name: "Combat Dialogue",
-    hint: "Opted-in combatants occasionally shout short combat lines as speech bubbles.",
-    scope: "world",
-    config: false,
-    type: Boolean,
-    default: true
-  });
-  game.settings.register(MODULE_ID, SETTINGS.DIALOGUE_FREQ, {
-    name: "Dialogue Frequency",
-    hint: "Chance (%) that an eligible moment produces a line.",
-    scope: "world",
-    config: false,
-    type: Number,
-    default: 25,
-    range: {min: 0, max: 100, step: 5}
-  });
 }
 
 /** Frequency as a 0-1 roll threshold. */
