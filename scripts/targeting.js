@@ -3,19 +3,23 @@ import {debug} from "./logger.js";
 /**
  * Pick the best target from a snapshot's enemy list.
  * Scoring favors wounded (finishable) enemies that are close, adds a flanking bonus
- * when engaging the enemy would raise its Flanked stage, and penalizes enemies our
- * allies already engage (spread attackers — Crucible flanking subtracts the ally bonus).
+ * when engaging the enemy would raise its Flanked stage, penalizes enemies our
+ * allies already engage, adds a grudge bonus toward whoever hurt us most, keeps
+ * last turn's target for stability, and spreads the team across enemies.
  * @param {PerceivedCombatant[]} enemies   non-incapacitated enemies from perception
  * @param {object} profile                 the resolved archetype profile
  * @param {object} [options]
  * @param {boolean} [options.preferRanged] weight distance less (ranged attacker)
  * @param {Token} [options.selfToken]      acting actor's placeable (flanking queries)
+ * @param {object} [options.memory]        combat memory (grudges, lastTargets, sharedTargets)
+ * @param {string} [options.actorId]       acting actor id
  * @returns {PerceivedCombatant|null}
  */
-export function pickTarget(enemies, profile, {preferRanged = false, selfToken = null} = {}) {
+export function pickTarget(enemies, profile, {preferRanged = false, selfToken = null, memory = null, actorId = null} = {}) {
   if ( !enemies?.length ) return null;
   const distanceWeight = preferRanged ? Math.max(profile.distanceWeight / 4, 0.5) : profile.distanceWeight;
   const flankWeight = profile.flankWeight ?? 12;
+  const previousTargetId = memory?.lastTargets?.get?.(actorId) ?? null;
 
   let best = null;
   let bestScore = -Infinity;
@@ -38,7 +42,13 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
       }
     }
 
-    const score = finishBonus + flankBonus - (alliesEngaging * 8) - distancePenalty;
+    // Tactical memory
+    const grudgeBonus = Math.min(memory?.grudges?.get?.(actorId)?.get?.(enemy.actor.id) ?? 0, 50) * 0.3;
+    const persistenceBonus = (enemy.actor.id === previousTargetId) ? 25 : 0;
+    const spreadPenalty = (memory?.sharedTargets ? sharedCount(memory, enemy.actor.id, actorId) : 0) * 15;
+
+    const score = finishBonus + flankBonus + grudgeBonus + persistenceBonus
+      - (alliesEngaging * 8) - spreadPenalty - distancePenalty;
     if ( score > bestScore ) {
       bestScore = score;
       best = enemy;
@@ -46,4 +56,10 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
   }
   debug("targeting: picked", best?.actor?.name, "score", bestScore.toFixed(1));
   return best;
+}
+
+function sharedCount(memory, targetActorId, actorId) {
+  const set = memory.sharedTargets?.get?.(targetActorId);
+  if ( !set ) return 0;
+  return set.has(actorId) ? set.size - 1 : set.size;
 }

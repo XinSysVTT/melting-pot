@@ -15,6 +15,7 @@ import {decide} from "./decision.js";
 import {executePlan} from "./executor.js";
 import {moveTowards} from "./movement.js";
 import {stateFor} from "./morale.js";
+import {getMemory, recordTargetChoice, recordLastTarget} from "./memory.js";
 import {delay} from "./utils.js";
 
 /** Serialized combat-boundary work: every hook handler queues here. */
@@ -22,16 +23,6 @@ let _boundaryChain = Promise.resolve();
 
 /** Duplicate-execution locks keyed by combat:combatant:round:turn. */
 const _activeTurns = new Set();
-
-/** Per-combat decision memory (buffs already raised, summons placed, …). */
-let _combatMemory = {combatId: null, buffsUsed: new Set()};
-
-function combatMemory(combat) {
-  if ( _combatMemory.combatId !== combat?.id ) {
-    _combatMemory = {combatId: combat?.id ?? null, buffsUsed: new Set()};
-  }
-  return _combatMemory;
-}
 
 /** Safety cap on decisions per turn (also guards against zero-cost action loops). */
 const MAX_STEPS_PER_TURN = 10;
@@ -149,7 +140,8 @@ async function runTurn(actor, combatant) {
     if ( !snap ) break;
 
     const moraleState = stateFor(actor);
-    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory: combatMemory(combat)});
+    const memory = getMemory(combat);
+    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory});
     if ( !plan ) break;
 
     if ( plan.type === "move" || plan.type === "flee" ) {
@@ -183,6 +175,10 @@ async function runTurn(actor, combatant) {
       break; // filler ends the turn by definition
     } else {
       const before = compat.actionPoints(actor).value;
+      if ( plan.target ) {
+        recordTargetChoice(memory, actor.id, plan.target.actor.id);
+        recordLastTarget(memory, actor.id, plan.target.actor.id);
+      }
       const outcome = await executePlan(actor, plan, {tokenDocument});
       if ( outcome?.rejected ) {
         rejected.add(plan.actionId);

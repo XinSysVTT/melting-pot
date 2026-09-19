@@ -56,7 +56,7 @@ export function decide(actor, snap, ctx) {
     return fillerPlan(actor, ap, profile, rejected);
   }
 
-  const target = pickTarget(enemies, profile, {preferRanged: profile.prefersRanged, selfToken: snap.selfToken});
+  const target = pickTarget(enemies, profile, {preferRanged: profile.prefersRanged, selfToken: snap.selfToken, memory: ctx.memory, actorId: actor.id});
   if ( !target ) return fillerPlan(actor, ap, profile, rejected);
 
   const standoff = profile.prefersRanged ? standoffRange(actor, profile) : 0;
