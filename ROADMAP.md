@@ -78,11 +78,11 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Per-actor config via the panel: archetype override, nerve (starting morale) override, fearless flag, automate toggle.
 - ⏳ Full per-actor sheet tab and multi-step action sequences — deferred (panel covers the essentials).
 
-### M7 — Cinematic & observability
-- Combat dialogue: speech bubbles (integrate `mouse-speech-bubble`), phrase registry with anti-spam, combat-only mode.
-- Post-combat debrief: damage MVP, kills, HP swings — GM whisper; optional turn spotlight card.
-- Public API: `api.setAutomationActive`, `api.forceAutomateTurn`, `api.trace.{summary,last,download}` (`.jsonl` export).
-- Archetype inference v2 with confidence + human-readable "why this profile".
+### M7 — Cinematic & observability ✅ shipped in 0.6.0
+- ✅ Combat dialogue: contextual lines as core Foundry speech bubbles (engage/hurt/kill/rout/waver/defend/heal) with a frequency setting and per-turn anti-spam.
+- ✅ Post-combat debrief: GM whisper with damage MVP, downs at combat end, round count.
+- ✅ Public API: `game.modules.get("melting-pot").api` — `setAutomationActive`, `isAutomationActive`, `forceAutomateTurn`, `undoBlock`, `openPanel`, `trace.{summary,last,download}` (200-turn ring buffer, .jsonl export).
+- ⏳ Archetype inference with confidence + "why this profile" — deferred (inference stays simple).
 
 ### M8 — Bosses, groups & summons
 - Important adversaries: reserve pools (wounds/madness), Heroism spending, extra action ranks.
