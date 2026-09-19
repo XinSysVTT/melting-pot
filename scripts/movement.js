@@ -224,9 +224,13 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // while the token animates, so re-reading it here can race the movement
   const oldX = selfDoc.x, oldY = selfDoc.y;
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
-  if ( !completed ) return {moved: 0, reason: "blocked"};
-
-  const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
+  // Foundry v14 enforces the token's own per-turn movement speed: a destination
+  // beyond the budget moves the token PARTWAY and still resolves false. Partial
+  // movement is progress — the engine loop will re-decide and continue next step.
+  await delay(60);
+  const actual = Math.hypot(selfDoc.x - oldX, selfDoc.y - oldY);
+  const moved = Math.round(pxToFeet(actual, size, distance));
+  if ( (moved <= 0) && !completed ) return {moved: 0, reason: "blocked"};
   debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
   // Walk-time pacing so the turn reads like a creature moving, not a teleport
   await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase + Math.round(moved) * TUNING.movement.walkPacePerFoot));

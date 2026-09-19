@@ -121,7 +121,7 @@ async function maybeAutomateTurn(combat, source) {
     captureBlockState(combat);
     const timeoutMs = getSetting(SETTINGS.TURN_TIMEOUT);
     await Promise.race([
-      runTurn(actor, combatant),
+      runTurn(actor, combatant, combat),
       new Promise((_, reject) => setTimeout(() => reject(new Error("TURN_TIMEOUT")), timeoutMs))
     ]);
     if ( getSetting(SETTINGS.ANNOUNCE) ) {
@@ -153,7 +153,7 @@ async function maybeAutomateTurn(combat, source) {
  * Play one actor's turn: while Action Points remain, decide and execute one step
  * at a time, re-reading the battlefield after each action.
  */
-async function runTurn(actor, combatant) {
+async function runTurn(actor, combatant, combat = game.combat) {
   const tokenDocument = compat.getTokenDocument(actor) ?? combatant?.token ?? null;
   if ( !tokenDocument ) {
     ui.notifications.warn(game.i18n.format("NOTIFY.NoToken", {name: actor.name}));
@@ -178,7 +178,7 @@ async function runTurn(actor, combatant) {
     if ( !snap ) break;
 
     const moraleState = stateFor(actor);
-    const memory = getMemory(game.combat);
+    const memory = getMemory(combat ?? game.combat);
     const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory});
     if ( !plan ) break;
 
