@@ -194,8 +194,9 @@ export function makeActor(opts = {}) {
   return actor;
 }
 
-/** Attach a token document to an actor (registers it on the canvas). */
-export function makeToken(actor, {x = 100, y = 100, name = actor.name, size = 1} = {}) {
+/** Attach a token document to an actor (registers it on the canvas).
+ *  x/y are the token CENTER, matching Foundry v12+ TokenDocument semantics. */
+export function makeToken(actor, {x = 1000, y = 1000, name = actor.name, size = 1} = {}) {
   const doc = {
     id: nextId("tok"),
     name,
@@ -203,10 +204,11 @@ export function makeToken(actor, {x = 100, y = 100, name = actor.name, size = 1}
     actorId: actor.id,
     x, y,
     width: size,
+    elevation: 0,
     disposition: actor.getDisposition(),
     actorLink: true,
-    object: {center: {x: x + canvasState.size / 2, y: y + canvasState.size / 2}, say: async () => {}},
-    get center() { return {x: this.x + canvasState.size / 2, y: this.y + canvasState.size / 2}; },
+    object: {center: {x, y}, say: async () => {}},
+    get center() { return {x: this.x, y: this.y}; },
     getDistance(other) { return (Math.hypot(this.x - other.x, this.y - other.y) / canvasState.size) * canvasState.distance; }
   };
   actor._tokens = [...(actor._tokens ?? []), doc];

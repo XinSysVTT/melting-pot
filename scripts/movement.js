@@ -32,6 +32,24 @@ export async function moveTowards(snap, plan, budgetFeet) {
   const selfCell = pointToCell(selfCenter, size);
   const targetCell = pointToCell(targetCenter, size);
 
+  // De-overlap: if our token is visually stacked on another creature, slide to the
+  // nearest free cell first — before any tactical positioning. This un-stacks
+  // pre-placed overlaps and keeps big tokens from swallowing small ones.
+  if ( isOverlapping(selfDoc) ) {
+    const free = nearestFreeCell(selfCell, selfDoc);
+    if ( free && !sameCell(free, selfCell) ) {
+      const destination = cellCenter(free, size);
+      debug(`movement: de-overlap from (${selfCenter.x},${selfCenter.y}) → cell ${JSON.stringify(free)}`);
+      const oldX = selfDoc.x, oldY = selfDoc.y;
+      const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+      const moved = completed
+        ? Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance))
+        : 0;
+      await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
+      return {moved, reason: moved > 0 ? "moved" : "blocked"};
+    }
+  }
+
   // Already in the desired position?
   const desiredRange = plan.desiredRange ?? 0;
   const currentDistance = plan.target.distanceFeet;
@@ -147,18 +165,42 @@ export function nearestFreeCell(cell, selfDoc) {
   return candidates[0] ?? null;
 }
 
-/**
- * Is a cell free? A cell counts as occupied when any other creature's center sits
- * in it or in one of its 8 neighboring cells — Crucible hitboxes are wider than a
- * cell, so center-in-cell alone lets tokens visually stack.
- */
-function isOccupied(cell, selfDoc) {
-  const size = compat.gridInfo().size;
+/** Minimum center separation (in grid cells) so two creatures' tokens don't overlap. */
+function separationCells(selfDoc, otherDoc) {
+  const selfWidth = selfDoc?.width ?? 1;
+  const otherWidth = otherDoc?.width ?? 1;
+  return Math.ceil((selfWidth + otherWidth) / 2) + TUNING.movement.spacingCells;
+}
+
+/** Is the actor's token visually overlapping another creature's token? */
+function isOverlapping(selfDoc) {
+  const g = compat.gridInfo();
+  const selfCenter = tokenCenter(selfDoc);
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
     if ( selfDoc && (doc.id === selfDoc.id) ) continue;
-    const other = pointToCell(tokenCenter(doc), size);
-    if ( cellDistance(other, cell) <= TUNING.movement.spacingCells ) return true;
+    const other = tokenCenter(doc);
+    const sep = separationCells(selfDoc, doc) * g.size;
+    if ( Math.hypot(other.x - selfCenter.x, other.y - selfCenter.y) < sep ) return true;
+  }
+  return false;
+}
+
+/**
+ * Is a cell free? A cell counts as occupied when any other creature's center sits
+ * closer than the two creatures' footprints allow — Crucible tokens are several
+ * cells wide, so center-in-cell checks let big tokens visually swallow small ones.
+ */
+function isOccupied(cell, selfDoc) {
+  const g = compat.gridInfo();
+  const candidate = cellCenter(cell, g.size);
+  for ( const placeable of canvas.tokens?.placeables ?? [] ) {
+    const doc = placeable.document ?? placeable;
+    if ( selfDoc && (doc.id === selfDoc.id) ) continue;
+    const other = tokenCenter(doc);
+    const minCells = separationCells(selfDoc, doc);
+    const cellsAway = Math.hypot(other.x - candidate.x, other.y - candidate.y) / g.size;
+    if ( cellsAway < minCells ) return true;
   }
   return false;
 }

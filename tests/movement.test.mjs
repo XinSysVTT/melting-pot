@@ -78,15 +78,16 @@ describe("movement: fleeing", () => {
 });
 
 describe("movement: spacing", () => {
-  test("nearestFreeCell skips occupied neighborhoods", () => {
+  test("nearestFreeCell skips the blocker's footprint neighborhood", () => {
     const hero = makeActor({name: "H", hp: [70, 70]});
     const heroToken = makeToken(hero, {x: 1000, y: 1000});
     const blocker = makeActor({name: "B", hp: [50, 50]});
-    const blockerToken = makeToken(blocker, {x: 1000, y: 1000});
-    // Same cell as the blocker → occupied → nearest free is outside its 1-cell neighborhood
+    makeToken(blocker, {x: 1000, y: 1000});
+    // Blocker sits exactly on the seed cell → cell itself and the immediate ring are
+    // inside the footprint separation; the nearest free cell must be further out
     const cell = nearestFreeCell({col: 50, row: 50}, heroToken.document ?? heroToken);
     assert.ok(cell);
-    const cheb = Math.max(Math.abs(cell.col - 50), Math.abs(cell.row - 50));
-    assert.ok(cheb > 1);
+    const cellsAway = Math.hypot((cell.col + 0.5) * 20 - 1000, (cell.row + 0.5) * 20 - 1000) / 20;
+    assert.ok(cellsAway >= 2); // footprint separation for two width-1 tokens
   });
 });
