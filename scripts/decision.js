@@ -1,13 +1,20 @@
 /**
  * Melting Pot — decision engine.
- * Turns a battlefield snapshot into one plan step: attack, move, or filler.
+ *
+ * Turns a battlefield snapshot into one plan step: attack, move, flee, or filler.
  * The engine (engine.js) re-invokes this in a loop while Action Points remain.
  *
+ * Structure: decide() first assembles a BehaviorContext — every input the tactical
+ * layer needs, gathered once — then runs a short, ordered pipeline of pure helpers
+ * that each consume the context. Adding a behavior means adding one helper and one
+ * pipeline slot, not threading new parameters through the whole chain.
+ *
  * Plan shapes:
- *   {type: "attack", actionId, target}       — execute an attack action against target
- *   {type: "move", target, profile, reason}  — reposition toward/away from target
- *   {type: "filler", actionId}               — spend remaining AP on a defensive action
- *   null                                     — end the turn
+ *   {type: "attack", actionId, target}              — execute an attack/spell against target
+ *   {type: "move", target, profile, reason, desiredRange} — reposition
+ *   {type: "flee", target, profile, reason: "flee"} — rout: escape + run
+ *   {type: "filler", actionId}                      — spend remaining AP defensively
+ *   null                                            — end the turn
  */
 import * as compat from "./compat.js";
 import {pickTarget} from "./targeting.js";
@@ -28,102 +35,131 @@ function meleeRangeFeet() {
   return distance * 1.6;
 }
 
+/** Important adversaries and elite/boss ranks fight like bosses. */
+function isBossLike(actor) {
+  const adv = actor?.system?.advancement;
+  return (adv?.important === true) || ["elite", "boss"].includes(adv?.rank);
+}
+
+/* -------------------------------------------- */
+/*  BehaviorContext                             */
+/* -------------------------------------------- */
+
+/**
+ * Gather everything the tactical pipeline needs, once, before any scoring runs.
+ * @param {CrucibleActor} actor
+ * @param {object} snap        perception snapshot
+ * @param {object} ctx         {budgetFeet, rejected, morale, memory}
+ * @returns {object} behavior context
+ */
+function buildBehaviorContext(actor, snap, ctx) {
+  const ap = compat.actionPoints(actor).value;
+  const registryActions = Object.values(compat.actions(actor) ?? {});
+  const spells = compat.spellActions(actor);
+  return {
+    actor,
+    snap,
+    profile: resolveArchetype(actor),
+    ap,
+    budgetFeet: ctx.budgetFeet ?? 0,
+    rejected: ctx.rejected ?? new Set(),
+    morale: ctx.morale ?? null,
+    memory: ctx.memory ?? null,
+    enemies: snap.enemies.filter(e => !e.incapacitated),
+    allies: snap.allies ?? [],
+    selfHealthPct: snap.selfHealthPct,
+    isBoss: isBossLike(actor),
+    spells,
+    // The offensive pool: registry actions (weapons, talents) + composed spell actions
+    attackPool: [...registryActions, ...spells].filter(a =>
+      compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && !(ctx.rejected ?? new Set()).has(a.id) && compat.isAffordable(a, actor))
+  };
+}
+
+/* -------------------------------------------- */
+/*  Pipeline                                    */
+/* -------------------------------------------- */
+
 /**
  * Decide the next step of the turn.
  * @param {CrucibleActor} actor
  * @param {object} snap        perception snapshot
- * @param {object} ctx         {budgetFeet: number, rejected: Set<string>} rejected action ids this turn
+ * @param {object} ctx         {budgetFeet, rejected, morale, memory}
  * @returns {object|null} plan
  */
 export function decide(actor, snap, ctx) {
-  const profile = resolveArchetype(actor);
-  const ap = compat.actionPoints(actor).value;
-  const rejected = ctx.rejected ?? new Set();
-  const morale = ctx.morale ?? null;
+  const b = buildBehaviorContext(actor, snap, ctx);
 
-  const enemies = snap.enemies.filter(e => !e.incapacitated);
-
-  // Routing: drop everything and run from the nearest threat
-  if ( morale?.disposition === DISPOSITIONS.ROUTING ) {
-    const nearest = enemies.slice().sort((a, b) => a.distanceFeet - b.distanceFeet)[0];
+  // 1. Routing overrides everything: drop it all and run from the nearest threat
+  if ( b.morale?.disposition === DISPOSITIONS.ROUTING ) {
+    const nearest = b.enemies.slice().sort((a, b2) => a.distanceFeet - b2.distanceFeet)[0];
     if ( nearest ) {
       debug("decision: routing — flee");
-      return {type: "flee", target: nearest, profile, reason: "flee"};
+      return {type: "flee", target: nearest, profile: b.profile, reason: "flee"};
     }
     // nobody left to fear — fall through to normal behavior
   }
 
-  if ( !enemies.length ) {
-    return fillerPlan(actor, ap, profile, rejected);
-  }
+  // 2. No enemies → hold position defensively
+  if ( !b.enemies.length ) return fillerPlan(b);
 
-  const target = pickTarget(enemies, profile, {preferRanged: profile.prefersRanged, selfToken: snap.selfToken, memory: ctx.memory, actorId: actor.id});
-  if ( !target ) return fillerPlan(actor, ap, profile, rejected);
+  // 3. Pick a target (weights: wounds, distance, flanking, grudges, persistence, spread)
+  const target = pickTarget(b.enemies, b.profile, {
+    preferRanged: b.profile.prefersRanged,
+    selfToken: snap.selfToken,
+    memory: b.memory,
+    actorId: b.actor.id
+  });
+  if ( !target ) return fillerPlan(b);
 
-  const standoff = profile.prefersRanged ? standoffRange(actor, profile) : 0;
-
-  // Support casting comes before offense: heal a badly wounded ally (or self),
-  // or raise a self-buff when hurt or engaged. Each buff once per combat.
-  const support = supportPlan(actor, snap, ap, ctx);
+  // 4. Support casting before offense: heal, then buff
+  const support = supportPlan(b);
   if ( support ) return support;
 
-  // Collect affordable attack actions that are actually usable at the current distance.
-  // Registry actions (weapons, talents) plus constructed "spell.*" actions for known spells.
-  const attacks = [
-    ...Object.values(compat.actions(actor) ?? {}),
-    ...compat.spellActions(actor)
-  ].filter(a => compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && !rejected.has(a.id) && compat.isAffordable(a, actor));
-
-  // AOE discipline: region spells want a cluster — require at least two enemies in the
-  // effect area, otherwise the focus cost is wasted on a single victim
-  const clustered = attacks.filter(a => {
-    if ( compat.spellKind(a) !== "region" ) return true;
-    const radius = Number.isFinite(a.target?.size) ? a.target.size : TUNING.support.aoeDefaultRadius;
-    const near = enemies.filter(e => Math.abs(e.distanceFeet - target.distanceFeet) <= radius).length;
-    return near >= TUNING.support.aoeMinCluster;
-  });
-
-  const chosen = clustered.length ? chooseAttack(clustered, target, actor) : null;
-
-  // Ranged profiles keep their distance: when an enemy closes inside half the
-  // preferred standoff, kite away before attacking (once movement budget remains)
-  const tooClose = profile.prefersRanged && (target.distanceFeet < standoff * 0.5);
+  // 5. Offense: the best attack usable at this distance
+  const standoff = b.profile.prefersRanged ? standoffRange(b) : 0;
+  const chosen = selectAttack(b, target);
+  const tooClose = b.profile.prefersRanged && (target.distanceFeet < standoff * 0.5);
   if ( chosen && !tooClose ) {
     debug("decision: attack", chosen.id, "→", target.actor.name);
     return {type: "attack", actionId: chosen.id, target};
   }
 
-  // Nothing attackable in range (or kiting): move if budget allows.
-  // A wavering combatant refuses to advance toward the enemy — it only retreats.
-  const advancing = morale?.disposition !== DISPOSITIONS.WAVERING;
-  if ( ctx.budgetFeet > 0 && (tooClose || advancing) ) {
-    debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${ctx.budgetFeet}ft)`);
+  // 6. Reposition: approach, or kite away when an enemy is inside half the standoff.
+  //    A wavering combatant refuses to advance toward the enemy — it only retreats.
+  const advancing = b.morale?.disposition !== DISPOSITIONS.WAVERING;
+  if ( b.budgetFeet > 0 && (tooClose || advancing) ) {
+    debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${b.budgetFeet}ft)`);
     return {
       type: "move",
       target,
-      profile,
+      profile: b.profile,
       reason: tooClose ? "kite" : "attack",
-      // Artillery holds at a fraction of its own longest attack range; melee closes fully
       desiredRange: standoff
     };
   }
 
-  return fillerPlan(actor, ap, profile, rejected);
+  // 7. Nothing left worth doing — defend with what remains, or end the turn
+  return fillerPlan(b);
 }
 
+/* -------------------------------------------- */
+/*  Pipeline helpers (pure over the context)    */
+/* -------------------------------------------- */
+
 /** Preferred engagement distance in feet for a ranged profile: longest attack reach (spells included). */
-function standoffRange(actor, profile) {
+function standoffRange(b) {
   let max = 0;
-  for ( const w of compat.equippedWeapons(actor) ) {
+  for ( const w of compat.equippedWeapons(b.actor) ) {
     const r = w?.system?.range?.maximum;
     if ( Number.isFinite(r) ) max = Math.max(max, r);
   }
-  for ( const sa of compat.spellActions(actor) ) {
+  for ( const sa of b.spells ) {
     if ( !sa.usage?.isAttack ) continue;
     const r = sa.range?.maximum;
     if ( Number.isFinite(r) ) max = Math.max(max, r);
   }
-  return (max || 30) * profile.standoffPct;
+  return (max || 30) * b.profile.standoffPct;
 }
 
 /**
@@ -133,13 +169,12 @@ function standoffRange(actor, profile) {
  * ties break on higher AP cost (spend big hits while points remain). Bosses and elites
  * favor their Heroism-fueled actions while the resource lasts.
  */
-function chooseAttack(attacks, target, actor) {
+function selectAttack(b, target) {
   const melee = meleeRangeFeet();
-  const isBoss = isBossLike(actor);
   const ranked = [];
-  for ( const action of attacks ) {
+  for ( const action of b.attackPool ) {
     const usage = action.usage ?? {};
-    const declaredMax = compat.attackRangeFeet(action, actor);
+    const declaredMax = compat.attackRangeFeet(action, b.actor);
     let maxRange;
     if ( usage.isRanged ) {
       if ( !Number.isFinite(declaredMax) ) continue; // unknown ranged reach: do not gamble
@@ -149,24 +184,26 @@ function chooseAttack(attacks, target, actor) {
     }
     if ( target.distanceFeet > maxRange ) continue;
 
+    // AOE discipline: region spells want a cluster — at least two enemies in the
+    // effect area, otherwise the focus cost is wasted on a single victim
+    if ( compat.spellKind(action) === "region" ) {
+      const radius = Number.isFinite(action.target?.size) ? action.target.size : TUNING.support.aoeDefaultRadius;
+      const near = b.enemies.filter(e => Math.abs(e.distanceFeet - target.distanceFeet) <= radius).length;
+      if ( near < TUNING.support.aoeMinCluster ) continue;
+    }
+
     let fit = (usage.isMelee && (target.distanceFeet <= melee)) ? 2 : usage.isRanged ? 2 : 1;
-    if ( isBoss && ((action.cost?.heroism ?? 0) > 0) ) fit += 2; // spend Heroism while it lasts
+    if ( b.isBoss && ((action.cost?.heroism ?? 0) > 0) ) fit += 2; // spend Heroism while it lasts
     ranked.push({action, fit, cost: compat.actionCost(action).action});
   }
-  ranked.sort((a, b) => (b.fit - a.fit) || (b.cost - a.cost));
+  ranked.sort((a, b2) => (b2.fit - a.fit) || (b2.cost - a.cost));
   return ranked[0]?.action ?? null;
 }
 
-/** Important adversaries and elite/boss ranks fight like bosses. */
-function isBossLike(actor) {
-  const adv = actor?.system?.advancement;
-  return (adv?.important === true) || ["elite", "boss"].includes(adv?.rank);
-}
-
 /** End-of-turn filler: defend if affordable, otherwise end the turn. */
-function fillerPlan(actor, ap, profile, rejected) {
-  const defend = compat.actions(actor)?.defend;
-  if ( defend && !rejected.has("defend") && (ap > 0) && compat.isAffordable(defend, actor) ) {
+function fillerPlan(b) {
+  const defend = compat.actions(b.actor)?.defend;
+  if ( defend && !b.rejected.has("defend") && (b.ap > 0) && compat.isAffordable(defend, b.actor) ) {
     debug("decision: filler defend");
     return {type: "filler", actionId: "defend"};
   }
@@ -179,43 +216,40 @@ function fillerPlan(actor, ap, profile, rejected) {
  * Returns an attack-shaped plan (the executor pipeline is identical) or null.
  * Priority: heal a critical ally → heal self → buff self when hurt or engaged.
  */
-function supportPlan(actor, snap, ap, ctx) {
-  const memory = ctx.memory;
-  const spells = compat.spellActions(actor);
-  if ( !spells.length ) return null;
+function supportPlan(b) {
+  if ( !b.spells.length ) return null;
 
-  const healSpells = spells.filter(s => (compat.spellKind(s) === "heal") && !rejectedOrUsed(s.id, ctx) && compat.isAffordable(s, actor));
+  const healSpells = b.spells.filter(s =>
+    (compat.spellKind(s) === "heal") && !b.rejected.has(s.id) && compat.isAffordable(s, b.actor));
   if ( healSpells.length ) {
     const wounded = [
-      ...(snap.allies ?? []),
-      ...(snap.selfHealthPct < TUNING.support.healThreshold ? [{actor, healthPct: snap.selfHealthPct, tokenDocument: snap.self, distanceFeet: 0}] : [])
+      ...b.allies,
+      ...(b.selfHealthPct < TUNING.support.healThreshold
+        ? [{actor: b.actor, healthPct: b.selfHealthPct, tokenDocument: b.snap.self, distanceFeet: 0}]
+        : [])
     ].filter(a => (a.healthPct < TUNING.support.healThreshold) && !a.incapacitated)
-     .sort((a, b) => a.healthPct - b.healthPct)[0];
+     .sort((a, b2) => a.healthPct - b2.healthPct)[0];
     if ( wounded ) {
-      const heal = healSpells.sort((a, b) => (b.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
+      const heal = healSpells.sort((a, b2) => (b2.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
       debug("decision: support heal →", wounded.actor?.name ?? "self", `(${Math.round(wounded.healthPct * 100)}%)`);
       return {type: "attack", actionId: heal.id, target: wounded};
     }
   }
 
-  const buffSpells = spells.filter(s => {
+  const buffSpells = b.spells.filter(s => {
     if ( compat.spellKind(s) !== "buff" ) return false;
-    if ( memory?.buffsUsed?.has(`${actor.id}:${s.id}`) ) return false;
-    return !rejectedOrUsed(s.id, ctx) && compat.isAffordable(s, actor);
+    if ( b.memory?.buffsUsed?.has(`${b.actor.id}:${s.id}`) ) return false;
+    return !b.rejected.has(s.id) && compat.isAffordable(s, b.actor);
   });
   if ( buffSpells.length ) {
-    const engaged = snap.enemies.some(e => e.distanceFeet <= (compat.gridInfo().distance * TUNING.support.buffEngagedRadiusCells));
-    const hurt = snap.selfHealthPct < TUNING.support.buffHurtThreshold;
+    const engaged = b.snap.enemies.some(e => e.distanceFeet <= (compat.gridInfo().distance * TUNING.support.buffEngagedRadiusCells));
+    const hurt = b.selfHealthPct < TUNING.support.buffHurtThreshold;
     if ( engaged || hurt ) {
       const buff = buffSpells[0];
       debug("decision: support buff", buff.id);
-      memory?.buffsUsed?.add(`${actor.id}:${buff.id}`);
+      b.memory?.buffsUsed?.add(`${b.actor.id}:${buff.id}`);
       return {type: "attack", actionId: buff.id, target: null};
     }
   }
   return null;
-}
-
-function rejectedOrUsed(actionId, ctx) {
-  return (ctx.rejected?.has(actionId)) ?? false;
 }

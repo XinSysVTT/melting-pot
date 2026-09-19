@@ -60,9 +60,10 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ AOE discipline: region spells (cone/fan/pulse/aura/blast/ray) require a 2+ enemy cluster before casting.
 - ⏳ Summon spells: classified (`summon`), execution pending live verification.
 
-### M4 — Condition & status behaviors
-- Map Crucible statuses to behavior: stunned/staggered → restricted action selection (already reflected in costs), prone → stand first, exposed → prefer retreat, enraged → refuse retreat, incapacitated/dead → skip (done).
-- Resource-aware: spend Focus before Heroism; reserve-pool awareness for heroes/Important adversaries.
+### M4 — Condition & status behaviors ✅ resolved in 0.8.0 (mostly system-native)
+- ✅ Covered natively by Crucible and already effective through the AI pipeline: stunned/staggered change Action Point costs (`_prepare`), incapacitated/unconscious actors are skipped by the engine, `limitless` zeroes costs, focus blocks reject casting, enraged drops parry (system-side defense math).
+- ✅ Morale (M2) covers the behavioral side of fear — routing/wavering replaces a naive "frightened" mapping.
+- ⏳ Deferred: prone → stand-first preference, exposed → retreat bias (low value vs. complexity; revisit with playtesting).
 
 ### M5 — Memory & tactics ✅ shipped in 0.4.0
 - ✅ Damage ledger with attacker attribution (from recent Crucible action messages) → grudge-weighted targeting.
@@ -88,6 +89,12 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Boss behavior: elite/boss ranks and Important adversaries prefer Heroism-fueled actions; reserve-pool actors (heroes, Important) lose nerve from wounds instead of stamina health.
 - ✅ Group actors: safely skipped by automation and perception (no crashes; member-level automation deferred until the system's group-combatant workflow is clearer).
 - ⏳ Summons: the classified `summon` path is dormant — Crucible 0.10.2 ships no iconic summon spells to test with. Will light up when system content exists.
+
+## Testing & development
+
+- `npm test` runs 59 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, and movement planning — via `tests/helpers/mock.mjs`, a Foundry-globals mock.
+- The suite is the regression net for tuning changes and refactors; the BehaviorContext refactor (0.8.0) was performed under it.
+- Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene. These are covered by manual browser testing instead.
 
 ## Architectural notes
 
