@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/decision.test.mjs tests/targeting.test.mjs tests/morale.test.mjs tests/memory.test.mjs tests/compat.test.mjs tests/movement.test.mjs tests/executor.test.mjs"
+    "test": "node --test tests/decision.test.mjs tests/targeting.test.mjs tests/morale.test.mjs tests/memory.test.mjs tests/compat.test.mjs tests/movement.test.mjs tests/executor.test.mjs tests/lethal.test.mjs"
   }
 }
