@@ -201,10 +201,25 @@ function selectAttack(b, target) {
 
     let fit = (usage.isMelee && (target.distanceFeet <= melee)) ? 2 : usage.isRanged ? 2 : 1;
     if ( b.isBoss && ((action.cost?.heroism ?? 0) > 0) ) fit += 2; // spend Heroism while it lasts
-    ranked.push({action, fit, cost: compat.actionCost(action).action});
+    const damage = estimateDamage(action);
+    ranked.push({action, fit, damage: damage ?? -1, cost: compat.actionCost(action).action});
   }
-  ranked.sort((a, b2) => (b2.fit - a.fit) || (b2.cost - a.cost));
+  ranked.sort((a, b2) => (b2.fit - a.fit) || (b2.damage - a.damage) || (b2.cost - a.cost));
+  debug("decision: attack ranked", ranked.map(r => `${r.action.id}(${r.fit}/${r.damage})`).join(", "));
   return ranked[0]?.action ?? null;
+}
+
+/** Expected damage for an attack action: the resolved damage pool (weapon or
+ *  spell item) plus flat bonuses, scaled by multiplier. Null when unknown —
+ *  Crucible computes weapon pools from category + wielder at prepare time. */
+function estimateDamage(action) {
+  const fromWeapon = action?.usage?.weapon?.damage?.base;
+  const direct = action?.damage?.base;
+  const base = Number.isFinite(fromWeapon) ? fromWeapon : (Number.isFinite(direct) ? direct : null);
+  if ( base === null ) return null;
+  const bonus = action?.usage?.bonuses?.damageBonus ?? 0;
+  const mult = action?.usage?.bonuses?.multiplier ?? 1;
+  return Math.round((base + bonus) * mult);
 }
 
 /** End-of-turn filler: defend if affordable, otherwise end the turn. */
