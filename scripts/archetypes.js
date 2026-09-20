@@ -6,7 +6,7 @@
  * automatic inference from equipment.
  */
 import * as compat from "./compat.js";
-import {archetypeOverride} from "./config.js";
+import {archetypeOverride, aggressionOverride} from "./config.js";
 import {getSetting, SETTINGS} from "./settings.js";
 import {debug} from "./logger.js";
 
@@ -61,7 +61,15 @@ export const ARCHETYPES = {
 export function resolveArchetype(actor, spells = null) {
   const override = archetypeOverride(actor);
   const chosen = (override !== "auto") ? override : inferArchetype(actor, spells);
-  const profile = ARCHETYPES[chosen] ?? ARCHETYPES[worldDefault()];
+  let profile = {...(ARCHETYPES[chosen] ?? ARCHETYPES[worldDefault()])};
+  // Aggression dial (0-100): pushes the profile harder or softer. 50 = unchanged.
+  const aggro = aggressionOverride(actor);
+  if ( aggro !== null ) {
+    const t = aggro / 100;
+    profile.finishWeight = profile.finishWeight * (0.6 + 0.8 * t);
+    profile.distanceWeight = Math.max(profile.distanceWeight * (1.3 - 0.6 * t), 0.4);
+    profile.defendBias = Math.min(profile.defendBias * (1.6 - 1.6 * t), 0.8);
+  }
   debug("profile", actor.name, "→", profile.id, `(override=${override})`);
   return profile;
 }

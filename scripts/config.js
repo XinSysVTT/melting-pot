@@ -44,3 +44,18 @@ export async function setMoraleImmune(actor, value) {
   if ( value ) return actor.setFlag(MODULE_ID, "moraleImmune", true);
   return actor.unsetFlag(MODULE_ID, "moraleImmune");
 }
+
+/** Aggression dial (0-100): scales how hard the actor pushes and whether it
+ *  bothers defending. null = profile defaults. */
+export function aggressionOverride(actor) {
+  const v = actor?.getFlag(MODULE_ID, "aggression");
+  return Number.isFinite(v) ? Math.min(Math.max(v, 0), 100) : null;
+}
+
+export async function setAggressionOverride(actor, value) {
+  const n = Number(value);
+  if ( (value === "") || (value === null) || (value === undefined) || !Number.isFinite(n) ) {
+    return actor.unsetFlag(MODULE_ID, "aggression");
+  }
+  return actor.setFlag(MODULE_ID, "aggression", Math.min(Math.max(n, 0), 100));
+}

@@ -183,6 +183,7 @@ async function runTurn(actor, combatant, combat = game.combat) {
     if ( !snap ) break;
 
     const moraleState = stateFor(actor);
+    const b0 = {profile: resolveArchetype(actor)};
     const memory = getMemory(combat ?? game.combat);
     const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory});
     if ( !plan ) break;
@@ -236,6 +237,31 @@ async function runTurn(actor, combatant, combat = game.combat) {
       actionsTaken++;
       // A self-buff counts as spent only once it actually went through
       if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${actor.id}:${plan.actionId}`);
+      // Skirmisher strike-and-fade: hit, then Escape + step out of engagement
+      // before the enemy can answer, if Action Points remain
+      if ( (b0?.profile?.id === "skirmisher") && (compat.actionPoints(actor).value >= 2) && plan.target ) {
+        const escape = compat.actions(actor)?.escape;
+        const stillEngaged = plan.target.actor.getActiveTokens(true, true)[0]
+          ? (compat.distanceFeet(tokenDocument, plan.target.actor.getActiveTokens(true, true)[0]?.document ?? plan.target.actor.getActiveTokens(true, true)[0]) <= (actor.system?.movement?.engagement ?? 5))
+          : false;
+        if ( escape && !rejected.has("escape") && compat.isAffordable(escape, actor) && stillEngaged ) {
+          announce(tokenDocument, "Strike and fade!");
+          const fade = await executePlan(actor, {type: "filler", actionId: "escape"}, {tokenDocument});
+          if ( !fade?.rejected ) {
+            actionsTaken++;
+            const step = await moveTowards(snap, {
+              type: "move",
+              target: plan.target,
+              profile: {...b0.profile, standoffPct: 0.8, prefersRanged: false},
+              reason: "kite",
+              desiredRange: (actor.system?.movement?.engagement ?? 5) * 2
+            }, Math.max(compat.turnMovementFeet(actor) - Math.round(compat.distanceFeet(tokenDocument, plan.target.actor.getActiveTokens(true, true)[0]?.document ?? tokenDocument)), 0) || 10);
+            if ( step.moved > 0 ) { feetMoved += step.moved; actionsTaken++; }
+          } else {
+            rejected.add("escape");
+          }
+        }
+      }
       // Kill callout
       if ( plan.target?.actor && compat.isDead(plan.target.actor) ) sayLine(tokenDocument, "kill", 0.6);
       const after = compat.actionPoints(actor).value;

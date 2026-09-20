@@ -225,7 +225,7 @@ function estimateDamage(action) {
 /** End-of-turn filler: defend if affordable, otherwise end the turn. */
 function fillerPlan(b) {
   const defend = compat.actions(b.actor)?.defend;
-  if ( defend && !b.rejected.has("defend") && (b.ap > 0) && compat.isAffordable(defend, b.actor) ) {
+  if ( defend && !b.rejected.has("defend") && (b.ap > 0) && ((b.profile.defendBias ?? 0.3) >= 0.1) && compat.isAffordable(defend, b.actor) ) {
     debug("decision: filler defend");
     return {type: "filler", actionId: "defend", label: defend.name ?? "Defend"};
   }

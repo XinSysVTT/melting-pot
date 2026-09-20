@@ -51,6 +51,10 @@
           <span class="mp-fieldlabel">{{localize "PANEL.Morale"}}</span>
           <input type="number" name="morale_{{entry.actorId}}" value="{{entry.morale}}" min="0" max="100" placeholder="—">
         </label>
+        <label class="mp-field" title="{{localize 'PANEL.AggressionHint'}}">
+          <span class="mp-fieldlabel">{{localize "PANEL.Aggression"}}</span>
+          <input type="number" name="aggr_{{entry.actorId}}" value="{{entry.aggression}}" min="0" max="100" placeholder="—">
+        </label>
         <label class="mp-field" title="{{localize 'PANEL.MoraleImmuneHint'}}">
           <input type="checkbox" name="mimmune_{{entry.actorId}}" {{checked entry.moraleImmune}}>
           {{localize "PANEL.MoraleImmune"}}

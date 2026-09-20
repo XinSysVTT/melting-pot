@@ -28,6 +28,8 @@
     "LethalGuardHint": "Leave attacks that would drop a combatant to 0 health unconfirmed for the GM to resolve by hand.",
     "Undo": "Undo AI block",
     "Morale": "Nerve",
+    "Aggression": "Aggro",
+    "AggressionHint": "0 = cautious (defends readily) · 100 = relentless (chases wounded foes, never defends). Empty = profile default.",
     "MoraleHint": "Starting morale override (0-100). Empty = default 100.",
     "MoraleImmune": "Fearless",
     "MoraleImmuneHint": "Never loses morale — for mindless undead and loyal guardians.",

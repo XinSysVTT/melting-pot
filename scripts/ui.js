@@ -5,7 +5,7 @@
  */
 import {MODULE_ID, getSetting, setSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
-import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride, moraleOverride, setMoraleOverride, moraleImmune, setMoraleImmune} from "./config.js";
+import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride, moraleOverride, setMoraleOverride, moraleImmune, setMoraleImmune, aggressionOverride, setAggressionOverride} from "./config.js";
 import {ARCHETYPES} from "./archetypes.js";
 import {hasSnapshot, restoreBlockState} from "./snapshot.js";
 import {log} from "./logger.js";
@@ -70,7 +70,7 @@ function ensurePanelClass() {
       const data = formData.object;
       const actorIds = new Set();
       for ( const key of Object.keys(data) ) {
-        const match = /^(?:auto|arch|morale|mimmune)_(.+)$/.exec(key);
+        const match = /^(?:auto|arch|morale|mimmune|aggr)_(.+)$/.exec(key);
         if ( match ) actorIds.add(match[1]);
       }
       for ( const actorId of actorIds ) {
@@ -80,6 +80,7 @@ function ensurePanelClass() {
         await setArchetypeOverride(actor, data[`arch_${actorId}`] ?? "auto");
         await setMoraleOverride(actor, data[`morale_${actorId}`] ?? "");
         await setMoraleImmune(actor, data[`mimmune_${actorId}`] === "on" || data[`mimmune_${actorId}`] === true);
+        await setAggressionOverride(actor, data[`aggr_${actorId}`] ?? "");
       }
       await setSetting(SETTINGS.ENABLE, data.enabled === "on" || data.enabled === true);
       await setSetting(SETTINGS.DEBUG, data.debug === "on" || data.debug === true);
@@ -154,7 +155,8 @@ function buildEntries() {
       optedIn: isOptedIn(actor),
       archetype: archetypeOverride(actor),
       morale: moraleOverride(actor) ?? "",
-      moraleImmune: moraleImmune(actor)
+      moraleImmune: moraleImmune(actor),
+      aggression: aggressionOverride(actor) ?? ""
     });
   };
 
