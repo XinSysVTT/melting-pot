@@ -29,7 +29,7 @@ export async function executePlan(actor, plan, {tokenDocument} = {}) {
   if ( pending ) {
     // Lethal-blow guard: a blow that would drop the target to 0 health is left for
     // the GM to confirm by hand (so nothing dies without a human decision)
-    if ( plan.target && getSetting(SETTINGS.LETHAL_GUARD) && _isLethal(pending, plan.target) ) {
+    if ( plan.target && getSetting(SETTINGS.LETHAL_GUARD) && isLethalBlow(pending, plan.target) ) {
       compat.whisperGM(game.i18n.format("NOTIFY.LethalBlow", {actor: actor.name, target: plan.target.actor.name}));
       if ( getSetting(SETTINGS.PAUSE_ON_ERROR) ) await game.togglePause(true);
       return {rejected: false, heldForConfirm: true};
@@ -40,13 +40,16 @@ export async function executePlan(actor, plan, {tokenDocument} = {}) {
   return {rejected: false};
 }
 
-/** Would the pending action drop the target to 0 health? Crucible AttackRolls carry
- *  the resolved damage at data.damage.total (0 when the attack missed); plain damage
- *  rolls contribute roll.total. Falls back to a conservative legacy check only when
- *  no damage record is present. */
-function _isLethal(message, target) {
-  const health = target.actor?.resources?.health;
-  if ( !health || !(health.max > 0) ) return false; // reserve-pool actors are not health-lethal
+/** Would the pending action's damage kill the target, per Crucible reserve rules?
+ *  Standard actors: damage >= remaining health. Reserve-pool actors (heroes,
+ *  Important adversaries): damage eats health first, then overflows into wounds —
+ *  the blow is lethal only if it would push wounds to their maximum. Verified
+ *  message shape: Crucible AttackRolls carry resolved damage at data.damage.total.
+ *  Exported for unit tests. */
+export function isLethalBlow(message, target) {
+  const actor = target?.actor;
+  if ( !actor ) return false;
+  const res = actor.resources ?? {};
   const rolls = message.rolls ?? [];
   let damage = 0;
   let sawDamageRecord = false;
@@ -57,6 +60,18 @@ function _isLethal(message, target) {
       damage += record.total;
     }
   }
-  if ( sawDamageRecord ) return damage >= health.value;
-  return rolls.some(r => Number.isFinite(r?.total) && (r.total >= health.value));
+  if ( !sawDamageRecord ) return false; // no damage computed — nothing to judge
+
+  const reserve = actor.system?.usesReserveResources === true;
+  let capacity;
+  if ( reserve ) {
+    // Health is eaten first, overflow lands in wounds; death = wounds maxed
+    const healthLeft = ((res.health?.max ?? 0) > 0) ? (res.health.value ?? 0) : 0;
+    const woundsRoom = ((res.wounds?.max ?? 0) > 0) ? (res.wounds.max - res.wounds.value) : Number.POSITIVE_INFINITY;
+    capacity = healthLeft + woundsRoom;
+  } else {
+    if ( !((res.health?.max ?? 0) > 0) ) return false;
+    capacity = res.health.value ?? 0;
+  }
+  return damage >= capacity;
 }
