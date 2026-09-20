@@ -15,6 +15,7 @@ import {decide} from "./decision.js";
 import {executePlan} from "./executor.js";
 import {moveTowards} from "./movement.js";
 import {stateFor, DISPOSITIONS} from "./morale.js";
+import {resolveArchetype} from "./archetypes.js";
 import {getMemory, recordTargetChoice, recordLastTarget} from "./memory.js";
 import {captureBlockState} from "./snapshot.js";
 import {recordTurn as recordTrace} from "./trace.js";
