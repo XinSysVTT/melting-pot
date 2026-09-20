@@ -286,20 +286,14 @@ export async function moveTowards(snap, plan, budgetFeet) {
   let destination = cellCenter(destinationCell, size);
   debug(`movement: goal=${JSON.stringify(goalCell)} dest=(${Math.round(destination.x)},${Math.round(destination.y)}) budget=${budgetFeet}ft from=(${selfCenter.x},${selfCenter.y})`);
 
-  // Measure from the requested destination — the document updates asynchronously
-  // while the token animates, so re-reading it here can race the movement
+  // Measure from the requested destination: Foundry v14 commits the doc position
+  // asynchronously as the animation plays, so reading selfDoc.x here races the
+  // commit. When move() resolves truthy the token reached the destination (or as
+  // far as its speed allowed); when false, it was blocked. The engine loop
+  // re-measures the actual position on the next iteration either way.
   const oldX = selfDoc.x, oldY = selfDoc.y;
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
-  // Foundry v14 enforces the token's own per-turn movement speed: a destination
-  // beyond the budget moves the token PARTWAY and still resolves false. The doc
-  // position commits as the animation plays — poll until it stabilizes.
-  let lastX = selfDoc.x, lastY = selfDoc.y, stable = 0;
-  for ( let i = 0; i < 12; i++ ) {
-    await delay(150);
-    if ( (selfDoc.x === lastX) && (selfDoc.y === lastY) ) { stable++; if ( stable >= 2 ) break; }
-    else { lastX = selfDoc.x; lastY = selfDoc.y; stable = 0; }
-  }
-  const moved = Math.round(pxToFeet(Math.hypot(selfDoc.x - oldX, selfDoc.y - oldY), size, distance));
+  const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
   if ( (moved <= 0) && !completed ) return {moved: 0, reason: "blocked"};
   debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
   // Walk-time pacing so the turn reads like a creature moving, not a teleport
