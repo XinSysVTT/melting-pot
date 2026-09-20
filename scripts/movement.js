@@ -31,17 +31,24 @@ export function separationCells(a, b) {
 /** Would the actor's token visually overlap another creature's? (The current
  *  target is excluded — standing next to it is the whole point.) */
 export function isOverlapping(selfDoc, targetDoc = null) {
+  return stackMatesOf(selfDoc, targetDoc).length > 0;
+}
+
+/** Tokens currently overlapping the actor's own footprint — these must not block
+ *  the first escape steps, or a stacked pair could never separate. */
+function stackMatesOf(selfDoc, targetDoc) {
   const g = compat.gridInfo();
   const selfCenter = tokenCenter(selfDoc);
+  const mates = [];
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
     if ( selfDoc && (doc.id === selfDoc.id) ) continue;
     if ( targetDoc && (doc.id === targetDoc.id) ) continue;
-    const sep = (separationCells(selfDoc, doc) - 0.51) * g.size;
-    const other = tokenCenter(doc);
-    if ( Math.hypot(other.x - selfCenter.x, other.y - selfCenter.y) < sep ) return true;
+    const sepPx = (separationCells(selfDoc, doc) - 0.51) * g.size;
+    const c = tokenCenter(doc);
+    if ( Math.hypot(c.x - selfCenter.x, c.y - selfCenter.y) < sepPx ) mates.push(doc);
   }
-  return false;
+  return mates;
 }
 
 /**
@@ -146,6 +153,60 @@ export function fleeCell(snap, plan, size, distance, budgetFeet) {
   return nearestFreeCell(pointToCell(destination, size), selfDoc);
 }
 
+
+/**
+ * BFS toward the goal over free cells (8-way), honoring footprint separation.
+ * Returns the cell the actor should hop to THIS move: at most maxHopCells steps
+ * along the path. If the goal is unreachable (walled off), returns the closest
+ * reachable cell to the goal instead — best effort, so actors still advance.
+ * @returns {{cell: {col: number, row: number}|null, reached: boolean}}
+ */
+export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc) {
+  const g = compat.gridInfo();
+  const stackMates = stackMatesOf(selfDoc, targetDoc);
+  const bounds = compat.gridBounds();
+  const maxCols = Math.ceil((bounds?.maxX ?? 0) / g.size);
+  const maxRows = Math.ceil((bounds?.maxY ?? 0) / g.size);
+  const key = (c) => `${c.col},${c.row}`;
+  const walkable = (cell) => {
+    if ( bounds && ((cell.col < 0) || (cell.row < 0) || (cell.col >= maxCols) || (cell.row >= maxRows)) ) return false;
+    if ( (cell.col === goalCell.col) && (cell.row === goalCell.row) ) return true; // the goal is always enterable
+    return !isOccupied(cell, selfDoc, [targetDoc, ...stackMates]);
+  };
+  const parents = new Map();
+  const startDist = Math.hypot(goalCell.col - selfCell.col, goalCell.row - selfCell.row);
+  const queue = [selfCell];
+  parents.set(key(selfCell), null);
+  let best = null;
+  let bestDist = startDist;
+  let nodes = 0;
+  while ( queue.length && (nodes < 6000) ) {
+    const cur = queue.shift();
+    nodes++;
+    const curDist = Math.hypot(cur.col - goalCell.col, cur.row - goalCell.row);
+    if ( curDist < bestDist ) { bestDist = curDist; best = cur; }
+    if ( (cur.col === goalCell.col) && (cur.row === goalCell.row) ) { best = cur; break; }
+    for ( const n of ringAround(cur, 1) ) {
+      const k = key(n);
+      if ( parents.has(k) ) continue;
+      if ( !walkable(n) ) continue;
+      parents.set(k, cur);
+      queue.push(n);
+    }
+  }
+  if ( !best ) return {cell: null, reached: false};
+  const path = [];
+  let cur = best;
+  while ( cur && !((cur.col === selfCell.col) && (cur.row === selfCell.row)) ) {
+    path.unshift(cur);
+    cur = parents.get(key(cur)) ?? null;
+    if ( path.length > 500 ) break;
+  }
+  const reached = (bestDist < 0.5);
+  const hop = path[Math.min(maxHopCells, path.length) - 1] ?? null;
+  return {cell: hop, reached};
+}
+
 /* -------------------------------------------- */
 /*  Turn movement                               */
 /* -------------------------------------------- */
@@ -176,7 +237,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // target), slide to the nearest free cell first — this un-stacks pre-placed
   // overlaps on the first turn.
   if ( isOverlapping(selfDoc, targetDoc) ) {
-    const free = nearestFreeCell(selfCell, selfDoc, [targetDoc]);
+    const free = nearestFreeCell(selfCell, selfDoc, [targetDoc, ...stackMatesOf(selfDoc, targetDoc)]);
     if ( free && !sameCell(free, selfCell) ) {
       const destination = cellCenter(free, size);
       debug(`movement: de-overlap from (${selfCenter.x},${selfCenter.y}) → cell ${JSON.stringify(free)}`);
@@ -208,16 +269,21 @@ export async function moveTowards(snap, plan, budgetFeet) {
     return {moved: 0, reason: "no-goal"};
   }
 
-  // Clip the destination to the movement budget along the straight-line direction
-  let destination = cellCenter(goalCell, size);
-  const straight = Math.hypot(destination.x - selfCenter.x, destination.y - selfCenter.y);
-  const budgetPx = budgetFeet * (size / distance);
-  if ( straight > budgetPx ) {
-    const clipped = lerpPoint(selfCenter, destination, budgetPx / straight);
-    const clippedCell = nearestFreeCell(pointToCell(clipped, size), snap.self, [targetDoc]);
-    if ( !clippedCell || sameCell(clippedCell, selfCell) ) return {moved: 0, reason: "budget"};
-    destination = cellCenter(clippedCell, size);
+  // Route to the goal: a single move is capped by Foundry's own per-move speed,
+  // so for long transits hop along a BFS path over free cells (around blockers).
+  const budgetCells = Math.max(Math.floor(budgetFeet / distance), 1);
+  const maxHopCells = Math.min(budgetCells, 18); // stay under Foundry's per-move speed cap
+  const goalDist = Math.hypot(goalCell.col - selfCell.col, goalCell.row - selfCell.row);
+  let destinationCell = goalCell;
+  if ( goalDist > maxHopCells ) {
+    const step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc);
+    if ( !step.cell ) {
+      debug("movement: no path toward goal (best effort failed)");
+      return {moved: 0, reason: "no-path"};
+    }
+    destinationCell = step.cell;
   }
+  let destination = cellCenter(destinationCell, size);
   debug(`movement: goal=${JSON.stringify(goalCell)} dest=(${Math.round(destination.x)},${Math.round(destination.y)}) straight=${Math.round(straight)}px budgetPx=${Math.round(budgetPx)} from=(${selfCenter.x},${selfCenter.y})`);
 
   // Measure from the requested destination — the document updates asynchronously
