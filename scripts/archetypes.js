@@ -56,11 +56,17 @@ export const ARCHETYPES = {
 /**
  * Resolve the profile for an actor: explicit override flag → world default → inference.
  * @param {CrucibleActor} actor
- * @returns {object} a profile from ARCHETYPES (always resolves to a concrete one)
+ * @returns {object} a profile from ARCHETYPES (always resolves to a concrete one).
+ *  When the profile came from inference it carries `inferred` = {confidence, reasons}.
  */
 export function resolveArchetype(actor, spells = null) {
   const override = archetypeOverride(actor);
-  const chosen = (override !== "auto") ? override : inferArchetype(actor, spells);
+  let inferred = null;
+  let chosen = override;
+  if ( override === "auto" ) {
+    inferred = inferArchetypeDetailed(actor, spells);
+    chosen = inferred.id;
+  }
   let profile = {...(ARCHETYPES[chosen] ?? ARCHETYPES[worldDefault()])};
   // Aggression dial (0-100): pushes the profile harder or softer. 50 = unchanged.
   const aggro = aggressionOverride(actor);
@@ -70,7 +76,13 @@ export function resolveArchetype(actor, spells = null) {
     profile.distanceWeight = Math.max(profile.distanceWeight * (1.3 - 0.6 * t), 0.4);
     profile.defendBias = Math.min(profile.defendBias * (1.6 - 1.6 * t), 0.8);
   }
-  debug("profile", actor.name, "→", profile.id, `(override=${override})`);
+  if ( inferred ) {
+    profile.inferred = inferred;
+    debug("profile", actor.name, "→", chosen,
+      `(confidence ${inferred.confidence}; ${inferred.reasons.map(r => r.text).join(" · ")})`);
+  } else {
+    debug("profile", actor.name, "→", profile.id, `(override=${override})`);
+  }
   return profile;
 }
 
@@ -80,18 +92,65 @@ function worldDefault() {
   return "brute";
 }
 
+/** Confidence bands for display. */
+export function confidenceBand(confidence) {
+  if ( confidence >= 0.8 ) return "high";
+  if ( confidence >= 0.5 ) return "medium";
+  return "low";
+}
+
 /**
- * Infer a profile from the actor's offensive options: any attack spell with real
- * range or any equipped ranged weapon → artillery (keep distance), otherwise brute.
+ * Infer a profile from the actor's offensive options and explain the choice.
+ * Signals (thresholds unchanged from the original heuristic): an attack spell with
+ * range ≥10 ft or an equipped ranged weapon (range ≥15 ft) → artillery; otherwise
+ * brute. Each signal raises confidence; a mixed melee+ranged loadout lowers it.
+ * @returns {{id: string, confidence: number, reasons: {key: string, text: string}[]}}
+ *  reasons carry a localization key plus a plain-text fallback.
  */
-export function inferArchetype(actor, spells = null) {
+export function inferArchetypeDetailed(actor, spells = null) {
   const knownSpells = spells ?? compat.spellActions(actor);
   const rangedSpells = knownSpells.filter(a =>
     a.usage?.isAttack && Number.isFinite(a.range?.maximum) && (a.range.maximum >= 10));
-  if ( rangedSpells.length ) return "artillery";
-  const ranged = compat.equippedWeapons(actor).some(w => {
+  const weapons = compat.equippedWeapons(actor);
+  const rangedWeapons = weapons.filter(w => {
     const max = w?.system?.range?.maximum;
     return Number.isFinite(max) && (max >= 15);
   });
-  return ranged ? "artillery" : "brute";
+  const meleeWeapons = weapons.length - rangedWeapons.length;
+
+  const reasons = [];
+  let id, confidence;
+
+  if ( rangedSpells.length || rangedWeapons.length ) {
+    id = "artillery";
+    confidence = Math.min(0.95, 0.45 * rangedSpells.length + 0.35 * rangedWeapons.length);
+    if ( rangedSpells.length ) {
+      reasons.push({key: "PANEL.Infer.RangedSpells", n: rangedSpells.length,
+        text: `${rangedSpells.length} ranged spell${rangedSpells.length > 1 ? "s" : ""}`});
+    }
+    for ( const w of rangedWeapons ) {
+      const max = w?.system?.range?.maximum;
+      reasons.push({key: "PANEL.Infer.RangedWeapon", name: w.name, range: max,
+        text: `${w.name} (${max} ft)`});
+    }
+    if ( meleeWeapons > 0 ) {
+      confidence = Math.max(0.5, confidence - 0.15);
+      reasons.push({key: "PANEL.Infer.Hybrid", n: meleeWeapons,
+        text: "also carries melee weapons"});
+    } else {
+      confidence = Math.max(0.5, confidence);
+    }
+  } else {
+    id = "brute";
+    confidence = meleeWeapons > 0 ? 0.9 : 0.5;
+    reasons.push(meleeWeapons > 0
+      ? {key: "PANEL.Infer.MeleeOnly", n: meleeWeapons, text: "melee-only loadout"}
+      : {key: "PANEL.Infer.Unarmed", text: "no equipped weapons found"});
+  }
+  return {id, confidence, reasons};
+}
+
+/** Id-only wrapper kept for call sites that just need the profile id. */
+export function inferArchetype(actor, spells = null) {
+  return inferArchetypeDetailed(actor, spells).id;
 }

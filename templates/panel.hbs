@@ -60,6 +60,9 @@
           {{localize "PANEL.MoraleImmune"}}
         </label>
       </div>
+      {{#if entry.inferredLine}}
+        <div class="mp-infer">{{entry.inferredLine}}</div>
+      {{/if}}
     </div>
   {{/each}}
 {{else}}

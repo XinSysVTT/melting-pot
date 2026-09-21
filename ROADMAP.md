@@ -2,14 +2,18 @@
 
 Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-combat-automation`, ~22.5k lines), mapped onto Crucible's rules instead of copied. This document states what exists today, what the reference module does, and the milestone plan.
 
-## What Melting Pot does today (v0.1.x, ~1.4k lines)
+## What Melting Pot does today (v0.10.x, ~2.9k lines)
 
 - **Turn engine** — combat hook triggers (`combatStart`/`combatRound`/`combatTurnChange`) serialized through one promise chain; duplicate-turn locks; per-turn hard timeout; optional auto-pause on error; pacing delay between actions plus walk-time pause after movement.
 - **Opt-in model** — world master switch + per-actor `flags.melting-pot.auto`; skips combatants while an owning player is actively connected; GM-client only.
 - **Perception** — allegiance from Crucible's own disposition rules; distances (scene grid aware); health fractions incl. reserve-resource actors (heroes / Important adversaries); incapacitation & death.
 - **Decision loop** — spends Action Points step by step: builds an attack pool from the prepared action registry **plus** composed spell actions (`spell.<rune>.<gesture>.<inflection>`), filters by affordability / range-fit / per-turn rejections, prefers melee in engagement and ranged at distance, breaks cost ties toward bigger hits, defends as filler.
-- **Behavior profiles** — brute / skirmisher / artillery / guardian; auto-inference from equipped ranged weapons **and** attack spells; per-actor override flag. Artillery holds ~70% of its longest attack reach and kites once per turn when an enemy closes inside half that distance.
-- **Movement** — per-turn stride budget (6 strides × actor stride), v14 pathfinding `TokenDocument#move`, engagement-aware goal cells, **spacing** (cells adjacent to other creatures count as occupied — no stacking), artillery standoff + retreat, walk-time pacing.
+- **Behavior profiles** — brute / skirmisher / artillery / guardian; auto-inference from equipped ranged weapons **and** attack spells, with **confidence + reasons** surfaced in the panel; per-actor override flag. Artillery holds ~70% of its longest attack reach and kites once per turn when an enemy closes inside half that distance.
+- **Movement** — per-turn stride budget (6 strides × actor stride), v14 pathfinding `TokenDocument#move`, engagement-aware goal cells, **spacing** (cells adjacent to other creatures count as occupied — no stacking), artillery standoff + retreat, BFS approach that hops around blockers, walk-time pacing.
+- **Morale & engagement** — reactive strikes when a hostile disengages, flanking-aware target selection, `escape` before retreats; per-combatant nerve 0–100 (waver → defensive posture, rout → flee), fearless + starting-nerve overrides.
+- **Personality** — damage-aware attack ranking and a per-actor 0–100 aggression dial scaling finish-hunger, chase distance, and defend bias.
+- **Safety** — "action spent no AP → abort turn" guard; per-turn timeout; lethal-blow guard with reserve-pool death semantics; turn snapshot + undo; GM-only.
+- **Cinematics & observability** — speech-bubble combat lines with anti-spam, turn announcements, post-combat debrief whisper; public API (`setAutomationActive`, `forceAutomateTurn`, `undoBlock`, `trace.{summary,last,download}`).
 - **Execution** — `actor.useAction(id, {dialog: false})` with `usage.forcedTargets` injection; confirms the action's chat message (Crucible applies costs on confirmation); rejection-aware (e.g. "requires 2 free hands" → try next best).
 - **Safety** — "action spent no AP → abort turn" guard; timeout; GM-only.
 - **UI** — robot button on token controls → GM panel (master switch, debug, per-actor opt-in, profile override).
@@ -40,7 +44,7 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 | Debrief / damage MVP / turn spotlight | ❌ | M7 |
 | Public API + AI trace (ring buffer, export) | 🟡 | M7: `game.modules.get("melting-pot").api`, trace buffer + `.jsonl` export |
 | Keybindings (toggle, force-automate, open config) | ❌ | M6 |
-| Archetype inference with confidence + "why" | 🟡 | M7: use taxonomy/archetype items, threat rank; emit reasoning |
+| Archetype inference with confidence + "why" | ✅ | Confidence + reasoning shipped in 0.10.0 (equipment signals). Item-based taxonomy inference waits for system content. |
 
 ## Milestones
 
@@ -83,7 +87,7 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Combat dialogue: contextual lines as core Foundry speech bubbles (engage/hurt/kill/rout/waver/defend/heal) with a frequency setting and per-turn anti-spam.
 - ✅ Post-combat debrief: GM whisper with damage MVP, downs at combat end, round count.
 - ✅ Public API: `game.modules.get("melting-pot").api` — `setAutomationActive`, `isAutomationActive`, `forceAutomateTurn`, `undoBlock`, `openPanel`, `trace.{summary,last,download}` (200-turn ring buffer, .jsonl export).
-- ⏳ Archetype inference with confidence + "why this profile" — deferred (inference stays simple).
+- ✅ Archetype inference with confidence + "why this profile": inference collects its equipment signals (ranged spells, ranged weapons by name and range, melee-only, unarmed, mixed loadout) into a 0–1 confidence with a display band, shown on every "auto" row of the panel and emitted in the debug trace (0.10.0). The deeper item-based taxonomy inference stays deferred — Crucible 0.10.2 ships no taxonomy/archetype items to read.
 
 ### M8 — Bosses, groups & summons ✅ shipped in 0.7.0 (with deferrals)
 - ✅ Boss behavior: elite/boss ranks and Important adversaries prefer Heroism-fueled actions; reserve-pool actors (heroes, Important) lose nerve from wounds instead of stamina health.
@@ -96,7 +100,7 @@ An external code review (post-0.8.0) found and this release fixed: a ReferenceEr
 
 ## Testing & development
 
-- `npm test` runs 59 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, and movement planning — via `tests/helpers/mock.mjs`, a Foundry-globals mock.
+- `npm test` runs 75 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, and profile inference — via `tests/helpers/mock.mjs`, a Foundry-globals mock.
 - The suite is the regression net for tuning changes and refactors; the BehaviorContext refactor (0.8.0) was performed under it.
 - Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene. These are covered by manual browser testing instead.
 

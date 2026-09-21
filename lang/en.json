@@ -39,6 +39,19 @@
     "Automate": "Automate",
     "Profile": "Profile",
     "ProfileHint": "Brute closes and crushes · Skirmisher finishes and repositions · Artillery keeps at range · Guardian defends",
+    "Infer": {
+      "Line": "Suggests {profile} · {confidence} confidence · {reasons}",
+      "RangedSpells": "{n}× ranged spell",
+      "RangedWeapon": "{name} ({range} ft)",
+      "MeleeOnly": "melee-only loadout",
+      "Unarmed": "no equipped weapons",
+      "Hybrid": "mixed with melee weapons",
+      "Confidence": {
+        "high": "high",
+        "medium": "medium",
+        "low": "low"
+      }
+    },
     "AutomateHint": "The AI plays this combatant on its turn",
     "Disposition": {
       "hostile": "Hostile",
