@@ -19,16 +19,6 @@ The GM can opt in **any** combatant — hostile, neutral, or friendly, NPC or PC
 | Foundry VTT | 14.366+ (verified on 14.368) |
 | Game system | Crucible 0.10.2+ |
 
-## Install (development)
-
-The module is developed against a local Foundry data folder. Link the repo into the world's module directory (Windows junction, no admin required):
-
-```bat
-mklink /J "D:\TTRPG\FoundryVTT\V14 dev\Data_Ember_Campaign\Data\modules\melting-pot" "D:\Coding\Reps\melting-pot"
-```
-
-Then enable **Melting Pot** in the world. No build step — edit and refresh Foundry.
-
 ## Usage
 
 1. Open the token controls and click the **robot button** (GM only) to open the Melting Pot panel.
