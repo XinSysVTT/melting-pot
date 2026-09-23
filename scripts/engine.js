@@ -191,7 +191,10 @@ async function runTurn(actor, combatant, combat = game.combat) {
 
     if ( plan.type === "move" || plan.type === "flee" ) {
       // Telegraph the maneuver like a player would
-      announce(tokenDocument, plan.reason === "flee" ? "Falling back!" : plan.reason === "kite" ? "Keeping my distance!" : `Moving in on ${plan.target.actor.name}!`);
+      announce(tokenDocument, plan.reason === "flee" ? "Falling back!"
+        : plan.reason === "kite" ? "Keeping my distance!"
+        : plan.reason === "stand" ? "Standing up!"
+        : `Moving in on ${plan.target.actor.name}!`);
       // Retreating creatures escape first so leaving engagement does not provoke
       // reactive strikes from the creatures they are fleeing
       if ( (plan.reason === "kite") || (plan.reason === "flee") ) {
@@ -202,6 +205,7 @@ async function runTurn(actor, combatant, combat = game.combat) {
           else actionsTaken++;
         }
       }
+      const wasProne = compat.hasStatus(actor, "prone");
       const result = await moveTowards(snap, plan, budgetFeet);
       if ( result.moved <= 0 ) {
         debug(`movement produced no progress (${result.reason}); ending move phase.`);
@@ -211,6 +215,12 @@ async function runTurn(actor, combatant, combat = game.combat) {
         budgetFeet -= result.moved;
         actionsTaken++;
         if ( plan.reason === "kite" ) budgetFeet = 0; // one retreat per turn, then fight
+        // The AI repositions physically via TokenDocument#move, bypassing the
+        // system's move action — apply the stand-up that movement would grant
+        if ( wasProne ) {
+          await compat.removeStatus(actor, "prone");
+          if ( plan.reason !== "stand" ) announce(tokenDocument, "Standing up!");
+        }
       }
     } else if ( plan.type === "filler" ) {
       announce(tokenDocument, plan.label ?? "Defending!");

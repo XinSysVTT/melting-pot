@@ -70,6 +70,8 @@ function buildBehaviorContext(actor, snap, ctx) {
     allies: snap.allies ?? [],
     selfHealthPct: snap.selfHealthPct,
     isBoss: isBossLike(actor),
+    prone: compat.hasStatus(actor, "prone"),
+    exposed: compat.hasStatus(actor, "exposed"),
     spells,
     // The offensive pool: registry actions (weapons, talents) + composed spell actions
     attackPool: [...registryActions, ...spells].filter(a =>
@@ -117,6 +119,17 @@ export function decide(actor, snap, ctx) {
   const support = supportPlan(b);
   if ( support ) return support;
 
+  const wavering = b.morale?.disposition === DISPOSITIONS.WAVERING;
+
+  // 4.5 Prone: any real movement stands you up (the system's own rule for non-crawl
+  //     waypoints), and standing beats attacking through the prone bane. Wavering
+  //     combatants stay down rather than advance; boxed-in ones produce no movement
+  //     and fall through to attacking prone.
+  if ( b.prone && !wavering && (b.budgetFeet > 0) ) {
+    debug("decision: move (stand up from prone)");
+    return {type: "move", target, profile: b.profile, reason: "stand", desiredRange: 0};
+  }
+
   // 5. Offense: the best attack usable at this distance
   const standoff = b.profile.prefersRanged ? standoffRange(b) : 0;
   const chosen = selectAttack(b, target);
@@ -127,8 +140,9 @@ export function decide(actor, snap, ctx) {
   }
 
   // 6. Reposition: approach, or kite away when an enemy is inside half the standoff.
-  //    A wavering combatant refuses to advance toward the enemy — it only retreats.
-  const advancing = b.morale?.disposition !== DISPOSITIONS.WAVERING;
+  //    Wavering combatants refuse to advance; an exposed one holds its ground rather
+  //    than pressing in while it is easier to hit (retreat bias).
+  const advancing = !wavering && !b.exposed;
   if ( b.budgetFeet > 0 && (tooClose || advancing) ) {
     debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${b.budgetFeet}ft)`);
     return {

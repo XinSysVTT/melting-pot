@@ -8,7 +8,10 @@ import {inferArchetype, inferArchetypeDetailed, resolveArchetype, confidenceBand
 
 /** Attach equipped weapons to a mock actor the way compat.equippedWeapons reads them. */
 function giveWeapons(actor, weapons) {
-  actor.itemTypes = {weapon: weapons.map(w => ({system: {equipped: true, dropped: false}, ...w}))};
+  actor.itemTypes = {weapon: weapons.map(w => ({
+    name: w.name,
+    system: {equipped: true, dropped: false, ...(w.system ?? {})}
+  }))};
 }
 
 const longbow = {name: "Longbow", system: {range: {maximum: 60}}};
@@ -81,7 +84,7 @@ describe("archetypes: inference detail", () => {
 
 describe("archetypes: resolveArchetype", () => {
   test("an explicit override skips inference and carries no explanation", () => {
-    const actor = makeActor({flags: {"melting-pot": {archetype: "guardian"}}});
+    const actor = makeActor({flags: {auto: true, archetype: "guardian"}}); // mock reads flags flat
     giveWeapons(actor, [longbow]);
     const profile = resolveArchetype(actor);
     assert.equal(profile.id, "guardian");

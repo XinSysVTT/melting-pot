@@ -110,6 +110,22 @@ export function engageCell(selfCell, targetCell, selfDoc, targetDoc) {
 }
 
 /**
+ * Stand-up shuffle: a free adjacent cell to step into when a prone actor stands up.
+ * Any non-crawl movement stands a prone actor up (the system's own rule), so the
+ * step only has to go somewhere legal — it prefers closing on the target. Null
+ * when the actor is boxed in.
+ */
+export function standCell(selfCell, targetCell, selfDoc, targetDoc = null) {
+  const skip = targetDoc ? [targetDoc] : [];
+  return ringAround(selfCell, 1)
+    .filter(c => !sameCell(c, targetCell) && !isOccupied(c, selfDoc, skip))
+    // Euclidean (not the module's Chebyshev cellDistance) so "toward the target"
+    // prefers the straight step over a diagonal tie
+    .sort((a, b) => (Math.hypot(a.col - targetCell.col, a.row - targetCell.row)
+      - Math.hypot(b.col - targetCell.col, b.row - targetCell.row)))[0] ?? null;
+}
+
+/**
  * Ranged positioning: hold at the standoff distance from the target's footprint
  * edge, along the target→self line. When already inside the standoff radius the
  * point lands beyond the current position — that is the kite-away behavior.
@@ -249,6 +265,23 @@ export async function moveTowards(snap, plan, budgetFeet) {
       await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
       return {moved, reason: moved > 0 ? "moved" : "blocked"};
     }
+  }
+
+  // Stand-up shuffle: any movement stands a prone actor up, so the "stand" plan
+  // needs just one free adjacent cell — prefer stepping toward the target. When
+  // boxed in, report no progress so the turn falls through to attacking prone.
+  if ( plan.reason === "stand" ) {
+    const free = standCell(selfCell, targetCell, selfDoc, targetDoc);
+    if ( !free ) {
+      debug("movement: stand-up blocked (boxed in)");
+      return {moved: 0, reason: "no-room"};
+    }
+    const destination = cellCenter(free, size);
+    const oldX = selfDoc.x, oldY = selfDoc.y;
+    const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+    const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
+    await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
+    return {moved, reason: moved > 0 ? "moved" : "blocked"};
   }
 
   // Already in the desired position?

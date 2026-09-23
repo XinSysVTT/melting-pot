@@ -11,6 +11,7 @@ Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-comb
 - **Behavior profiles** — brute / skirmisher / artillery / guardian; auto-inference from equipped ranged weapons **and** attack spells, with **confidence + reasons** surfaced in the panel; per-actor override flag. Artillery holds ~70% of its longest attack reach and kites once per turn when an enemy closes inside half that distance.
 - **Movement** — per-turn stride budget (6 strides × actor stride), v14 pathfinding `TokenDocument#move`, engagement-aware goal cells, **spacing** (cells adjacent to other creatures count as occupied — no stacking), artillery standoff + retreat, BFS approach that hops around blockers, walk-time pacing.
 - **Morale & engagement** — reactive strikes when a hostile disengages, flanking-aware target selection, `escape` before retreats; per-combatant nerve 0–100 (waver → defensive posture, rout → flee), fearless + starting-nerve overrides.
+- **Conditions** — prone combatants stand up through movement before fighting (physical moves apply the system's stand-up rule); exposed combatants hold their ground instead of pressing in.
 - **Personality** — damage-aware attack ranking and a per-actor 0–100 aggression dial scaling finish-hunger, chase distance, and defend bias.
 - **Safety** — "action spent no AP → abort turn" guard; per-turn timeout; lethal-blow guard with reserve-pool death semantics; turn snapshot + undo; GM-only.
 - **Cinematics & observability** — speech-bubble combat lines with anti-spam, turn announcements, post-combat debrief whisper; public API (`setAutomationActive`, `forceAutomateTurn`, `undoBlock`, `trace.{summary,last,download}`).
@@ -67,7 +68,7 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 ### M4 — Condition & status behaviors ✅ resolved in 0.8.0 (mostly system-native)
 - ✅ Covered natively by Crucible and already effective through the AI pipeline: stunned/staggered change Action Point costs (`_prepare`), incapacitated/unconscious actors are skipped by the engine, `limitless` zeroes costs, focus blocks reject casting, enraged drops parry (system-side defense math).
 - ✅ Morale (M2) covers the behavioral side of fear — routing/wavering replaces a naive "frightened" mapping.
-- ⏳ Deferred: prone → stand-first preference, exposed → retreat bias (low value vs. complexity; revisit with playtesting).
+- ✅ Prone and exposed behaviors shipped in 0.11.0: a prone combatant stands up through movement before attacking through the prone bane — the AI's physical moves apply the system's own stand-up rule (status-only effects deleted, multi-status effects filtered); an exposed combatant holds its ground instead of pressing in, while attacking in range and kiting when crowded still apply.
 
 ### M5 — Memory & tactics ✅ shipped in 0.4.0
 - ✅ Damage ledger with attacker attribution (from recent Crucible action messages) → grudge-weighted targeting.
@@ -100,7 +101,7 @@ An external code review (post-0.8.0) found and this release fixed: a ReferenceEr
 
 ## Testing & development
 
-- `npm test` runs 75 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, and profile inference — via `tests/helpers/mock.mjs`, a Foundry-globals mock.
+- `npm test` runs 104 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, and condition behaviors — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
 - The suite is the regression net for tuning changes and refactors; the BehaviorContext refactor (0.8.0) was performed under it.
 - Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene. These are covered by manual browser testing instead.
 

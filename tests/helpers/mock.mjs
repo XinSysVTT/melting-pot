@@ -133,7 +133,7 @@ export function resetWorld() {
 
 /**
  * A CrucibleActor-shaped mock.
- * @param {object} opts  {id, name, type, disposition, hp, ap, focus, wounds, spells, rank, important, flags, engagement, stride}
+ * @param {object} opts  {id, name, type, disposition, hp, ap, focus, wounds, spells, rank, important, flags, engagement, stride, conditions}
  */
 export function makeActor(opts = {}) {
   const {
@@ -150,6 +150,7 @@ export function makeActor(opts = {}) {
     important = false,
     engagement = 5,
     stride = 10,
+    conditions = [],
     flags = {},
     actions = {}
   } = opts;
@@ -159,6 +160,8 @@ export function makeActor(opts = {}) {
     type,
     items: [],
     flags: structuredClone(flags),
+    statuses: new Set(conditions),
+    effects: [],
     resources: {
       action: {value: ap[0], max: ap[1]},
       health: {value: hp[0], max: hp[1]},
