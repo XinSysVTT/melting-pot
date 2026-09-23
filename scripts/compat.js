@@ -39,6 +39,31 @@ export function isIncapacitated(actor) {
   return (actor?.isIncapacitated ?? actor?.system?.isIncapacitated) === true;
 }
 
+/** Does the actor carry a status condition? Crucible models conditions as
+ *  ActiveEffects; `actor.statuses` is the prepared set of their ids. */
+export function hasStatus(actor, status) {
+  return actor?.statuses?.has?.(status) === true;
+}
+
+/**
+ * Remove a status condition from the actor, mirroring the system's own stand-up
+ * logic (const/action.mjs movement postActivate): delete a status-only effect,
+ * otherwise drop the status from the effect's statuses list.
+ * Used when automated movement stands a prone actor up — the AI repositions
+ * physically via TokenDocument#move, which bypasses the system's move action.
+ */
+export async function removeStatus(actor, status) {
+  for ( const effect of actor?.effects ?? [] ) {
+    if ( !effect?.statuses?.has?.(status) ) continue;
+    try {
+      if ( effect.statuses.size <= 1 ) await effect.delete();
+      else await effect.update({statuses: [...effect.statuses].filter(s => s !== status)});
+    } catch (err) {
+      console.warn(`[melting-pot] could not remove status "${status}" from ${actor?.name}:`, err);
+    }
+  }
+}
+
 /**
  * Fraction of physical health remaining, in [0, 1].
  * Reserve-resource actors (Important adversaries, heroes) use wounds as their real health pool.
