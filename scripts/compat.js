@@ -15,6 +15,7 @@
  *    (documents/actor.mjs:825, models/action.mjs:1368).
  *  - v14 TokenDocument#move(destinationOrWaypoints) pathfinds and animates.
  */
+import {TUNING} from "./tuning.js"; // dependency-free; no cycle
 
 const HOSTILE = () => CONST.TOKEN_DISPOSITIONS.HOSTILE;
 const FRIENDLY = () => CONST.TOKEN_DISPOSITIONS.FRIENDLY;
@@ -401,6 +402,89 @@ export async function moveTokenTo(tokenDocument, x, y) {
   // Legacy path only: no move() API available
   await tokenDocument.update(topLeft);
   return true;
+}
+
+/* -------------------------------------------- */
+/*  Verticality (M9)                            */
+/* -------------------------------------------- */
+
+/** The token's {levelId, elevation} — nulls on flat scenes. */
+export function tokenLevel(tokenDocument) {
+  return {
+    levelId: tokenDocument?.level ?? null,
+    elevation: Number(tokenDocument?.elevation ?? 0)
+  };
+}
+
+/** Representative pixel point for a region's shapes (rectangle center / point average). */
+function regionPoint(shapes) {
+  for ( const shape of shapes ?? [] ) {
+    if ( (shape.type === "rectangle") && Number.isFinite(shape.x) ) {
+      return { x: shape.x + (shape.width ?? 0) / 2, y: shape.y + (shape.height ?? 0) / 2 };
+    }
+    if ( Array.isArray(shape.points) && (shape.points.length >= 2) ) {
+      let x = 0, y = 0, n = 0;
+      for ( let i = 0; i + 1 < shape.points.length; i += 2 ) { x += shape.points[i]; y += shape.points[i + 1]; n++; }
+      if ( n ) return { x: x / n, y: y / n };
+    }
+  }
+  return null;
+}
+
+/**
+ * Every level transition on the scene: regions carrying an enabled changeLevel
+ * behavior. `levels` lists the levels the transition serves — empty means all of
+ * them (the common case: a stairwell region spanning every level).
+ */
+export function levelTransitions() {
+  const regions = canvas?.scene?.regions ?? [];
+  const out = [];
+  for ( const region of regions ) {
+    const behavior = (region.behaviors?.contents ?? []).find(b => (b.type === "changeLevel") && (b.disabled !== true));
+    if ( !behavior ) continue;
+    const point = regionPoint(region.shapes ?? []);
+    if ( !point ) continue;
+    out.push({ name: region.name ?? "Level transition", x: point.x, y: point.y, levels: [...(region.levels ?? [])] });
+  }
+  return out;
+}
+
+/** Nearest transition to a pixel point, with its distance in pixels. */
+export function nearestLevelTransition(point) {
+  let best = null;
+  for ( const t of levelTransitions() ) {
+    const distance = Math.hypot(t.x - point.x, t.y - point.y);
+    if ( !best || (distance < best.distance) ) best = { ...t, distance };
+  }
+  return best;
+}
+
+/** Is the token standing close enough to the transition to use it? */
+export function nearLevelTransition(tokenDocument, transition) {
+  if ( !tokenDocument || !transition ) return false;
+  const {size, distance} = gridInfo();
+  const toleranceFt = TUNING.vertical.transitionArriveCells * distance;
+  const center = tokenDocument.center ?? tokenDocument.object?.center ?? {x: tokenDocument.x, y: tokenDocument.y};
+  return Math.hypot(center.x - transition.x, center.y - transition.y) <= toleranceFt * size / Math.max(distance, 0.01);
+}
+
+/**
+ * Change the token's level the same way the changeLevel region behavior does once
+ * its dialog is confirmed — a vertical move() that ignores walls — just without
+ * the dialog, so automation does not stall on a prompt.
+ */
+export async function changeLevel(tokenDocument, destinationLevelId) {
+  const level = canvas?.scene?.levels?.get?.(destinationLevelId);
+  if ( !level || !tokenDocument ) return false;
+  try {
+    await tokenDocument.move(
+      { elevation: level.elevation.base, level: destinationLevelId, action: "walk" },
+      { animate: false, constrainOptions: { ignoreWalls: true } });
+    return true;
+  } catch (err) {
+    console.warn(`[melting-pot] could not change level to ${destinationLevelId}:`, err);
+    return false;
+  }
 }
 
 /**

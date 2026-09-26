@@ -27,6 +27,9 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
   for ( const enemy of enemies ) {
     const finishBonus = (1 - enemy.healthPct) * profile.finishWeight;
     const distancePenalty = enemy.distanceFeet * distanceWeight * 0.1;
+    // Verticality: an enemy on another level cannot be meleed — chasing it means
+    // finding the stairs, so only prefer it when nothing closer to hand exists
+    const levelPenalty = (enemy.sameLevel === false) ? TUNING.vertical.crossLevelPenalty : 0;
 
     // Flanking: engaging this enemy raises its Flanked stage; allies already
     // engaged with it waste their bonus, so spread attackers instead
@@ -49,7 +52,7 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
     const spreadPenalty = (memory?.sharedTargets ? sharedCount(memory, enemy.actor.id, actorId) : 0) * TUNING.targeting.spreadPenalty;
 
     const score = finishBonus + flankBonus + grudgeBonus + persistenceBonus
-      - (alliesEngaging * TUNING.targeting.alliesEngagingPenalty) - spreadPenalty - distancePenalty;
+      - (alliesEngaging * TUNING.targeting.alliesEngagingPenalty) - spreadPenalty - distancePenalty - levelPenalty;
     if ( score > bestScore ) {
       bestScore = score;
       best = enemy;

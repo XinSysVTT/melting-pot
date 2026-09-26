@@ -96,13 +96,19 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Group actors: safely skipped by automation and perception (no crashes; member-level automation deferred until the system's group-combatant workflow is clearer).
 - ⏳ Summons: the classified `summon` path is dormant — Crucible 0.10.2 ships no iconic summon spells to test with. Will light up when system content exists.
 
+### M9 — Verticality ✅ shipped in 0.14.0
+- ✅ Level perception: every combatant carries its elevation and level id; targets are tagged same-level / cross-level with a vertical delta in feet.
+- ✅ Attack rules: melee never crosses levels; ranged fires in 3D (the vertical delta counts against range). Targeting penalizes cross-level enemies so reachable foes are preferred when any exist.
+- ✅ Seek transitions: when the chosen target lives on another level and nothing in the pool can reach it, the AI walks to the nearest `changeLevel` region serving the target's level and changes level directly — the same document move the region behavior applies after its confirmation dialog, minus the dialog, so automation never stalls on a prompt. The decision loop then refreshes on the new level. With no serving transition it defends instead of grinding the wall.
+- ⏳ Elevation tactics (high-ground preference, ledge drops, climb paths within a level) — deferred.
+
 ## Review fixes (0.8.x)
 
 An external code review (post-0.8.0) found and this release fixed: a ReferenceError in the turn loop ('getMemory(combat)' referencing an out-of-scope binding — regressed in the 0.8.0 refactor and missed because engine.js has no unit coverage), a NaN morale path that persisted corrupted flags, duplicate setting registration, a destructive shared attribution baseline that starved grudge/debrief tracking, the lethal-blow guard checking the attack roll instead of the resolved damage record, token x/y treated as center when it is the top-left corner (verified live), and several smaller items. The attribution pipeline is now a single dispatcher with registered consumers.
 
 ## Testing & development
 
-- `npm test` runs 104 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, and condition behaviors — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
+- `npm test` runs 130 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, and condition behaviors — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
 - The suite is the regression net for tuning changes and refactors; the BehaviorContext refactor (0.8.0) was performed under it.
 - Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene, and the sheet-tab DOM injection (needs a live Crucible sheet). These are covered by manual browser testing instead.
 

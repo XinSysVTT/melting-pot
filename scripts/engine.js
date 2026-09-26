@@ -206,6 +206,20 @@ async function runTurn(actor, combatant, combat = game.combat) {
         }
       }
       const wasProne = compat.hasStatus(actor, "prone");
+      // Level transition: standing in the transition is enough — take it without
+      // moving (the region's own confirm dialog is deliberately bypassed; the AI
+      // applies the same document move the behavior applies after the prompt)
+      if ( (plan.reason === "level") && plan.transition
+        && compat.nearLevelTransition(tokenDocument, plan.transition) ) {
+        announce(tokenDocument, "Taking the stairs!");
+        const changed = await compat.changeLevel(tokenDocument, plan.transition.destinationLevelId);
+        debug(`level transition → ${plan.transition.destinationLevelId}: ${changed ? "changed" : "failed"}`);
+        if ( changed ) {
+          actionsTaken++;
+          await delay(getSetting(SETTINGS.TURN_DELAY));
+          continue; // fresh decision on the new level — the target may now be reachable
+        }
+      }
       const result = await moveTowards(snap, plan, budgetFeet);
       if ( result.moved <= 0 ) {
         debug(`movement produced no progress (${result.reason}); ending move phase.`);

@@ -298,11 +298,15 @@ export async function moveTowards(snap, plan, budgetFeet) {
     return {moved: 0, reason: "in-standoff"};
   }
 
-  const goalCell = plan.reason === "flee"
-    ? fleeCell(snap, plan, size, distance, budgetFeet)
-    : plan.profile.prefersRanged
-      ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self, targetDoc)
-      : engageCell(selfCell, targetCell, snap.self, targetDoc);
+  // Goal selection: a level-transition plan walks to the transition's point; flee /
+  // standoff / engagement goals otherwise.
+  const goalCell = plan.transition
+    ? pointToCell({x: plan.transition.x, y: plan.transition.y}, size)
+    : plan.reason === "flee"
+      ? fleeCell(snap, plan, size, distance, budgetFeet)
+      : plan.profile.prefersRanged
+        ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self, targetDoc)
+        : engageCell(selfCell, targetCell, snap.self, targetDoc);
 
   if ( !goalCell || sameCell(goalCell, selfCell) ) {
     debug(`movement: no goal (goal=${JSON.stringify(goalCell)}, self=${JSON.stringify(selfCell)}, target=${JSON.stringify(targetCell)})`);

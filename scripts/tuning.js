@@ -48,5 +48,11 @@ export const TUNING = {
     buffEngagedRadiusCells: 3, // "engaged" for buff purposes
     aoeMinCluster: 2,     // region spells need at least this many enemies in the area
     aoeDefaultRadius: 15  // feet, when the action doesn't declare a size
+  },
+
+  /* Verticality (M9) */
+  vertical: {
+    crossLevelPenalty: 30,     // target-scoring penalty for an enemy on another level
+    transitionArriveCells: 1.5 // how close to a level transition counts as "standing in it"
   }
 };

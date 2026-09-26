@@ -30,6 +30,7 @@ export function snapshot(actor) {
   const size = compat.gridInfo().size;
   const selfCell = pointToCell(tokenCenter(tokenDocument), size);
   const D = CONST.TOKEN_DISPOSITIONS;
+  const selfLevel = compat.tokenLevel(tokenDocument);
 
   /** @type {PerceivedCombatant[]} */
   const enemies = [];
@@ -44,6 +45,7 @@ export function snapshot(actor) {
     if ( doc.hidden === true ) continue; // undetected creatures cannot be perceived
     const disposition = compat.dispositionTowards(actor, other);
     if ( disposition === D.SECRET ) continue;
+    const level = compat.tokenLevel(doc);
     const entry = {
       actor: other,
       tokenDocument: doc,
@@ -52,11 +54,21 @@ export function snapshot(actor) {
       distanceFeet: compat.distanceFeet(tokenDocument, doc),
       healthPct: compat.healthFraction(other),
       incapacitated: compat.isIncapacitated(other) || compat.isDead(other),
-      cell: pointToCell(tokenCenter(doc), size)
+      cell: pointToCell(tokenCenter(doc), size),
+      // Verticality: which level the combatant stands on and how far above/below self
+      elevation: level.elevation,
+      levelId: level.levelId,
+      sameLevel: (level.levelId ?? null) === (selfLevel.levelId ?? null),
+      verticalDeltaFt: level.elevation - selfLevel.elevation
     };
     if ( disposition === D.HOSTILE ) enemies.push(entry);
     else if ( disposition === D.FRIENDLY ) allies.push(entry);
   }
 
-  return {self: tokenDocument, selfToken: token, selfCell, selfHealthPct: compat.healthFraction(actor), enemies, allies};
+  return {
+    self: tokenDocument, selfToken: token, selfCell,
+    selfHealthPct: compat.healthFraction(actor),
+    selfLevelId: selfLevel.levelId, selfElevation: selfLevel.elevation,
+    enemies, allies
+  };
 }

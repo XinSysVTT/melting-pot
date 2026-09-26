@@ -113,6 +113,7 @@ globalThis.canvas = {
   },
   get dimensions() { return {size: canvasState.size, distance: canvasState.distance, width: 4000, height: 3000}; },
   get tokens() { return {placeables: canvasState.tokens}; },
+  get scene() { return canvasState.scene; },
   hud: {bubbles: {say: async () => {}}}
 };
 
@@ -125,6 +126,14 @@ export const nextId = (prefix = "id") => `${prefix}${String(++idCounter).padStar
 
 export function resetWorld() {
   canvasState.tokens = [];
+  canvasState.scene = {
+    name: "Test Scene",
+    levels: new Map([
+      ["lower", {id: "lower", name: "Lower", elevation: {base: 0}}],
+      ["upper", {id: "upper", name: "Upper", elevation: {base: 50}}]
+    ]),
+    regions: []
+  };
   game.messages = [];
   game.users = [];
   settingOverrides.clear();

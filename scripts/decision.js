@@ -21,6 +21,7 @@ import {pickTarget} from "./targeting.js";
 import {resolveArchetype} from "./archetypes.js";
 import {DISPOSITIONS} from "./morale.js";
 import {TUNING} from "./tuning.js";
+import {tokenCenter} from "./utils.js";
 import {debug} from "./logger.js";
 
 /** Universal actions the MVP deliberately never invokes. */
@@ -139,6 +140,34 @@ export function decide(actor, snap, ctx) {
     return {type: "attack", actionId: chosen.id, label: chosen.name ?? chosen.id, target};
   }
 
+  // 5.5 Verticality: the target lives on another level and nothing in the pool can
+  //     reach it from here — head for the nearest level transition that serves the
+  //     target's level instead of clawing at the wall beneath them. Wavering
+  //     combatants refuse to go stair-hunting; with no transition available there is
+  //     nothing sensible left but to defend.
+  if ( (target.sameLevel === false) && !chosen && !wavering ) {
+    const selfCenter = tokenCenter(b.snap.self);
+    let transition = null;
+    let bestDist = Infinity;
+    for ( const t of compat.levelTransitions() ) {
+      if ( t.levels.length && (target.levelId && !t.levels.includes(target.levelId)) ) continue;
+      const d = Math.hypot(t.x - selfCenter.x, t.y - selfCenter.y);
+      if ( d < bestDist ) { bestDist = d; transition = t; }
+    }
+    const destinationLevelId = transition
+      ? (target.levelId ?? transition.levels.find(l => (l !== b.selfLevelId)) ?? null)
+      : null;
+    if ( transition && destinationLevelId && (destinationLevelId !== b.selfLevelId) ) {
+      debug("decision: move (seek level transition →", transition.name, ")");
+      return {
+        type: "move", target, profile: b.profile, reason: "level", desiredRange: 0,
+        transition: {...transition, destinationLevelId}
+      };
+    }
+    debug("decision: cross-level target with no usable transition — defend");
+    return fillerPlan(b);
+  }
+
   // 6. Reposition: approach, or kite away when an enemy is inside half the standoff.
   //    Wavering combatants refuse to advance; an exposed one holds its ground rather
   //    than pressing in while it is easier to hit (retreat bias).
@@ -192,9 +221,14 @@ function selectAttack(b, target) {
   // both footprints' radii.
   const reach = compat.edgeDistanceFeet(target.distanceFeet, target.tokenDocument, b.snap.self);
   const targetRange = Number.isFinite(reach) ? reach : target.distanceFeet;
+  // Verticality: melee cannot cross levels at all; ranged fires in 3D, so the
+  // vertical delta counts against its range
+  const sameLevel = target.sameLevel !== false;
+  const vertical = Math.abs(target.verticalDeltaFt ?? 0);
   const ranked = [];
   for ( const action of b.attackPool ) {
     const usage = action.usage ?? {};
+    if ( !usage.isRanged && !sameLevel ) continue; // no melee across levels
     const declaredMax = compat.attackRangeFeet(action, b.actor);
     let maxRange;
     if ( usage.isRanged ) {
@@ -203,7 +237,8 @@ function selectAttack(b, target) {
     } else {
       maxRange = Math.max(melee, Number.isFinite(declaredMax) ? declaredMax : 0);
     }
-    if ( targetRange > maxRange ) continue;
+    const effective = usage.isRanged ? Math.hypot(targetRange, vertical) : targetRange;
+    if ( effective > maxRange ) continue;
 
     // AOE discipline: region spells want a cluster — at least two enemies in the
     // effect area, otherwise the focus cost is wasted on a single victim
