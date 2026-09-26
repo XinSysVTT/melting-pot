@@ -85,5 +85,9 @@
   },
   "CONTEXT": {
     "Configure": "Melting Pot: Configure Automation"
+  },
+  "SHEET": {
+    "TabLabel": "Melting Pot — Automation",
+    "Hint": "Automation for this combatant. Encounter-wide controls live in the Melting Pot panel (robot button on the token controls)."
   }
 }

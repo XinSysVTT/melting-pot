@@ -1,0 +1,37 @@
+<div class="mp-sheet-config" data-actor-id="{{actorId}}">
+  <p class="mp-sheet-hint">{{localize "SHEET.Hint"}}</p>
+
+  <label class="mp-sheet-field mp-sheet-toggle" title="{{localize 'PANEL.AutomateHint'}}">
+    <input type="checkbox" name="auto" {{checked optedIn}}>
+    {{localize "PANEL.Automate"}}
+  </label>
+
+  <label class="mp-sheet-field" title="{{localize 'PANEL.ProfileHint'}}">
+    <span class="mp-fieldlabel">{{localize "PANEL.Profile"}}</span>
+    <select name="archetype">
+      <option value="auto" {{#if (eq archetype "auto")}}selected{{/if}}>{{localize "SETTINGS.ARCHETYPE.auto"}}</option>
+      {{#each archetypes as |arch|}}
+        <option value="{{arch.id}}" {{#if (eq ../archetype arch.id)}}selected{{/if}}>{{localize arch.label}}</option>
+      {{/each}}
+    </select>
+  </label>
+
+  {{#if inferredLine}}
+    <p class="mp-infer">{{inferredLine}}</p>
+  {{/if}}
+
+  <label class="mp-sheet-field" title="{{localize 'PANEL.MoraleHint'}}">
+    <span class="mp-fieldlabel">{{localize "PANEL.Morale"}}</span>
+    <input type="number" name="morale" value="{{morale}}" min="0" max="100" placeholder="—">
+  </label>
+
+  <label class="mp-sheet-field" title="{{localize 'PANEL.AggressionHint'}}">
+    <span class="mp-fieldlabel">{{localize "PANEL.Aggression"}}</span>
+    <input type="number" name="aggression" value="{{aggression}}" min="0" max="100" placeholder="—">
+  </label>
+
+  <label class="mp-sheet-field mp-sheet-toggle" title="{{localize 'PANEL.MoraleImmuneHint'}}">
+    <input type="checkbox" name="moraleImmune" {{checked moraleImmune}}>
+    {{localize "PANEL.MoraleImmune"}}
+  </label>
+</div>

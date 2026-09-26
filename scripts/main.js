@@ -13,6 +13,7 @@ import {restoreBlockState} from "./snapshot.js";
 import {registerDebriefHooks} from "./debrief.js";
 import * as trace from "./trace.js";
 import {registerUIHooks, openPanel} from "./ui.js";
+import {registerSheetHooks} from "./sheet.js";
 import {isCrucible} from "./compat.js";
 import {log, warn} from "./logger.js";
 
@@ -24,6 +25,7 @@ Hooks.once("init", () => {
   registerMemoryHooks();
   registerDebriefHooks();
   registerUIHooks();
+  registerSheetHooks();
   registerKeybindings();
   log(`initialising (module ${MODULE_ID})`);
 });

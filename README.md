@@ -25,6 +25,7 @@ The GM can opt in **any** combatant — hostile, neutral, or friendly, NPC or PC
 2. Toggle the master switch on. No turns are automated while it is off.
 3. Check **Automate** on any combatant you want the AI to play. Optionally pick a behavior profile (Automatic, Brute, Skirmisher, Artillery, Guardian).
 4. Start combat. Opted-in combatants act on their own turn.
+5. The same per-actor settings (opt-in, profile, nerve, fearless, aggression) are also available on each actor's sheet under the **Melting Pot** tab (GM only).
 
 Safety rails:
 

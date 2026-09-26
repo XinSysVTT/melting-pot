@@ -6,7 +6,7 @@
 import {MODULE_ID, getSetting, setSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
 import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride, moraleOverride, setMoraleOverride, moraleImmune, setMoraleImmune, aggressionOverride, setAggressionOverride} from "./config.js";
-import {ARCHETYPES, inferArchetypeDetailed, confidenceBand} from "./archetypes.js";
+import {ARCHETYPES, inferenceLine} from "./archetypes.js";
 import {hasSnapshot, restoreBlockState} from "./snapshot.js";
 import {log} from "./logger.js";
 
@@ -132,15 +132,6 @@ export function registerUIHooks() {
 /* -------------------------------------------- */
 /*  Entry list                                  */
 /* -------------------------------------------- */
-
-/** "Suggests Artillery · high confidence · melee-only loadout" for auto rows. */
-function inferenceLine(actor) {
-  const d = inferArchetypeDetailed(actor);
-  const profile = d.id.charAt(0).toUpperCase() + d.id.slice(1);
-  const confidence = game.i18n.format(`PANEL.Infer.Confidence.${confidenceBand(d.confidence)}`);
-  const reasons = d.reasons.map(r => game.i18n.format(r.key, r)).join(" · ");
-  return game.i18n.format("PANEL.Infer.Line", {profile, confidence, reasons});
-}
 
 function buildEntries() {
   const seen = new Set();

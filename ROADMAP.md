@@ -17,7 +17,7 @@ Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-comb
 - **Cinematics & observability** — speech-bubble combat lines with anti-spam, turn announcements, post-combat debrief whisper; public API (`setAutomationActive`, `forceAutomateTurn`, `undoBlock`, `trace.{summary,last,download}`).
 - **Execution** — `actor.useAction(id, {dialog: false})` with `usage.forcedTargets` injection; confirms the action's chat message (Crucible applies costs on confirmation); rejection-aware (e.g. "requires 2 free hands" → try next best).
 - **Safety** — "action spent no AP → abort turn" guard; timeout; GM-only.
-- **UI** — robot button on token controls → GM panel (master switch, debug, per-actor opt-in, profile override).
+- **UI** — robot button on token controls → GM panel (master switch, debug, per-actor opt-in, profile override); the same per-actor controls also live on a "Melting Pot" tab injected into each actor sheet.
 - **Architecture** — all Crucible API access isolated in `scripts/compat.js` (system is pre-1.0); console debug trace.
 
 ## Reference module (5e) vs Melting Pot
@@ -40,7 +40,7 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 | Snapshot & undo NPC block | ❌ | M6 |
 | Lethal-blow confirmation | ❌ | M6: whisper + pause before a killing blow |
 | Per-turn action caps / enable-by-default | 🟡 | M6: settings |
-| Per-NPC sheet tab (archetype, priorities, morale, spell overrides) | ❌ | M6 (panel exists; sheet tab + richer flags) |
+| Per-NPC sheet tab (archetype, priorities, morale, spell overrides) | ✅ | 0.12.0: "Melting Pot" tab on actor sheets — opt-in, profile (+ inference line), nerve, fearless, aggression. Richer per-actor data waits for system content. |
 | Combat dialogue (speech bubbles, anti-spam, languages) | ❌ | M7 (world has `mouse-speech-bubble` installed) |
 | Debrief / damage MVP / turn spotlight | ❌ | M7 |
 | Public API + AI trace (ring buffer, export) | 🟡 | M7: `game.modules.get("melting-pot").api`, trace buffer + `.jsonl` export |
@@ -82,7 +82,8 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Settings: actions-per-turn cap.
 - ✅ Keybindings: toggle automation, force-automate current turn, undo AI block.
 - ✅ Per-actor config via the panel: archetype override, nerve (starting morale) override, fearless flag, automate toggle.
-- ⏳ Full per-actor sheet tab and multi-step action sequences — deferred (panel covers the essentials).
+- ✅ Per-actor sheet tab (0.12.0): the same automation controls injected as a "Melting Pot" tab into Crucible's actor sheets (GM only, adversary + hero). Pure DOM injection riding ApplicationV2's native tab system — no sheet classes patched; change events are stopped short of Crucible's form submit and written through the config setters. The inference suggestion line appears here too.
+- ⏳ Multi-step action sequences — deferred (single actions per AP work; combos need deeper Crucible action-pipeline work).
 
 ### M7 — Cinematic & observability ✅ shipped in 0.6.0
 - ✅ Combat dialogue: contextual lines as core Foundry speech bubbles (engage/hurt/kill/rout/waver/defend/heal) with a frequency setting and per-turn anti-spam.
@@ -103,7 +104,7 @@ An external code review (post-0.8.0) found and this release fixed: a ReferenceEr
 
 - `npm test` runs 104 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, and condition behaviors — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
 - The suite is the regression net for tuning changes and refactors; the BehaviorContext refactor (0.8.0) was performed under it.
-- Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene. These are covered by manual browser testing instead.
+- Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene, and the sheet-tab DOM injection (needs a live Crucible sheet). These are covered by manual browser testing instead.
 
 ## Architectural notes
 

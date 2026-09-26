@@ -99,6 +99,16 @@ export function confidenceBand(confidence) {
   return "low";
 }
 
+/** "Suggests Artillery · high confidence · melee-only loadout" — the localized
+ *  explanation shown on panel rows and the sheet tab for "auto" profiles. */
+export function inferenceLine(actor) {
+  const d = inferArchetypeDetailed(actor);
+  const profile = d.id.charAt(0).toUpperCase() + d.id.slice(1);
+  const confidence = game.i18n.format(`PANEL.Infer.Confidence.${confidenceBand(d.confidence)}`);
+  const reasons = d.reasons.map(r => game.i18n.format(r.key, r)).join(" · ");
+  return game.i18n.format("PANEL.Infer.Line", {profile, confidence, reasons});
+}
+
 /**
  * Infer a profile from the actor's offensive options and explain the choice.
  * Signals (thresholds unchanged from the original heuristic): an attack spell with
