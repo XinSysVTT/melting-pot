@@ -221,8 +221,9 @@ function selectAttack(b, target) {
   // both footprints' radii.
   const reach = compat.edgeDistanceFeet(target.distanceFeet, target.tokenDocument, b.snap.self);
   const targetRange = Number.isFinite(reach) ? reach : target.distanceFeet;
-  // Verticality: melee cannot cross levels at all; ranged fires in 3D, so the
-  // vertical delta counts against its range
+  // Verticality: melee cannot cross levels at all; every attack measures in 3D,
+  // so the vertical delta counts against reach — a target 50 ft overhead is out
+  // of melee reach even on the same level id.
   const sameLevel = target.sameLevel !== false;
   const vertical = Math.abs(target.verticalDeltaFt ?? 0);
   const ranked = [];
@@ -237,7 +238,7 @@ function selectAttack(b, target) {
     } else {
       maxRange = Math.max(melee, Number.isFinite(declaredMax) ? declaredMax : 0);
     }
-    const effective = usage.isRanged ? Math.hypot(targetRange, vertical) : targetRange;
+    const effective = Math.hypot(targetRange, vertical);
     if ( effective > maxRange ) continue;
 
     // AOE discipline: region spells want a cluster — at least two enemies in the

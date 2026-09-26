@@ -28,8 +28,13 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
     const finishBonus = (1 - enemy.healthPct) * profile.finishWeight;
     const distancePenalty = enemy.distanceFeet * distanceWeight * 0.1;
     // Verticality: an enemy on another level cannot be meleed — chasing it means
-    // finding the stairs, so only prefer it when nothing closer to hand exists
-    const levelPenalty = (enemy.sameLevel === false) ? TUNING.vertical.crossLevelPenalty : 0;
+    // finding the stairs, so only prefer it when nothing closer to hand exists.
+    // A melee-profile actor likewise deprioritizes a target hovering overhead on
+    // the same level (a drake 50 ft up is not a sword target).
+    const meleeProfile = !preferRanged;
+    const verticallyUnreachable = Math.abs(enemy.verticalDeltaFt ?? 0) > TUNING.vertical.meleeVerticalLimit;
+    const levelPenalty = ((enemy.sameLevel === false) || (meleeProfile && verticallyUnreachable))
+      ? TUNING.vertical.crossLevelPenalty : 0;
 
     // Flanking: engaging this enemy raises its Flanked stage; allies already
     // engaged with it waste their bonus, so spread attackers instead

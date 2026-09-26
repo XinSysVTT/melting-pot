@@ -165,3 +165,42 @@ describe("decision: verticality", () => {
     assert.equal(best.actor.name, "Downstairs");
   });
 });
+
+describe("decision: vertical melee gate", () => {
+  beforeEach(() => resetWorld());
+
+  test("melee never swings at a target floating 50 ft overhead on the same level", () => {
+    const actor = makeActor({name: "B", flags: {auto: true}});
+    actor.actions = standardActions();
+    const entry = sameLevelEnemy("Floater", 6); // same level id, right beneath it
+    entry.verticalDeltaFt = 50;
+    entry.elevation = 50;
+    entry.tokenDocument = null;
+    const plan = decide(actor, makeSnapshot(actor, [entry], {selfToken: null}), context({budgetFeet: 0}));
+    assert.notEqual(plan?.type, "attack"); // no swinging at the ceiling
+  });
+
+  test("melee still strikes a target at a trivial height difference", () => {
+    const actor = makeActor({name: "B2", flags: {auto: true}});
+    actor.actions = standardActions();
+    const entry = sameLevelEnemy("Grounded", 2); // a small step up, within reach
+    entry.verticalDeltaFt = 1;
+    entry.elevation = 1;
+    entry.tokenDocument = null;
+    const plan = decide(actor, makeSnapshot(actor, [entry], {selfToken: null}), context({budgetFeet: 0}));
+    assert.equal(plan.type, "attack");
+  });
+});
+
+describe("targeting: vertical preference", () => {
+  beforeEach(() => resetWorld());
+
+  test("a melee profile prefers a grounded enemy over a floating one", () => {
+    const floater = sameLevelEnemy("Floater", 4);
+    floater.verticalDeltaFt = 50;
+    floater.elevation = 50;
+    const grounded = sameLevelEnemy("Grounded", 12);
+    const best = pickTarget([floater, grounded], BRUTE_PROFILE, {actorId: "act0001"});
+    assert.equal(best.actor.name, "Grounded");
+  });
+});

@@ -53,6 +53,7 @@ export const TUNING = {
   /* Verticality (M9) */
   vertical: {
     crossLevelPenalty: 30,     // target-scoring penalty for an enemy on another level
-    transitionArriveCells: 1.5 // how close to a level transition counts as "standing in it"
+    transitionArriveCells: 1.5, // how close to a level transition counts as "standing in it"
+    meleeVerticalLimit: 4      // ft — beyond this, melee profiles deprioritize the target
   }
 };
