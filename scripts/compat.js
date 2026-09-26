@@ -149,15 +149,16 @@ function pointDistanceFeet(a, b) {
 }
 
 /**
- * Best-effort wall/obstacle test between two pixel points. Returns true (blocked),
- * false (clear), or null when collision testing is unavailable.
+ * Would a straight move between two pixel points cross a movement-blocking wall?
+ * Uses the token placeable's own checkCollision — core's movement rule (type
+ * "move", so movement-blocking walls only, not sight walls; mode "any"). Returns
+ * true (blocked), false (clear), or null when collision testing is unavailable.
  */
-export function wallBlocked(pointA, pointB) {
-  const backends = CONFIG.Canvas?.polygonBackends;
-  const backend = backends?.sight ?? backends?.move;
-  if ( !backend?.testCollision ) return null;
+export function moveBlocked(tokenDocument, pointA, pointB) {
+  const token = tokenDocument?.object ?? tokenDocument;
+  if ( typeof token?.checkCollision !== "function" ) return null;
   try {
-    return backend.testCollision(pointA, pointB, {mode: "all"}) === true;
+    return token.checkCollision(pointB, {origin: pointA, type: "move", mode: "any"}) === true;
   } catch (err) {
     return null;
   }

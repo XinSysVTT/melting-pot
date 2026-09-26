@@ -117,8 +117,10 @@ export function engageCell(selfCell, targetCell, selfDoc, targetDoc) {
  */
 export function standCell(selfCell, targetCell, selfDoc, targetDoc = null) {
   const skip = targetDoc ? [targetDoc] : [];
+  const size = compat.gridInfo().size;
   return ringAround(selfCell, 1)
     .filter(c => !sameCell(c, targetCell) && !isOccupied(c, selfDoc, skip))
+    .filter(c => !wallBetween(selfDoc, selfCell, c, size)) // no shuffling through walls
     // Euclidean (not the module's Chebyshev cellDistance) so "toward the target"
     // prefers the straight step over a diagonal tie
     .sort((a, b) => (Math.hypot(a.col - targetCell.col, a.row - targetCell.row)
@@ -172,9 +174,11 @@ export function fleeCell(snap, plan, size, distance, budgetFeet) {
 
 /**
  * BFS toward the goal over free cells (8-way), honoring footprint separation.
- * Returns the cell the actor should hop to THIS move: at most maxHopCells steps
- * along the path. If the goal is unreachable (walled off), returns the closest
- * reachable cell to the goal instead — best effort, so actors still advance.
+ * Edges crossing a movement-blocking wall are not traversed, so the path routes
+ * around walls and the closest-reachable fallback is wall-aware. Returns the cell
+ * the actor should hop to THIS move: at most maxHopCells steps along the path.
+ * If the goal is unreachable, returns the closest reachable cell to the goal
+ * instead — best effort, so actors still advance.
  * @returns {{cell: {col: number, row: number}|null, reached: boolean}}
  */
 export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc) {
@@ -206,6 +210,7 @@ export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc
       const k = key(n);
       if ( parents.has(k) ) continue;
       if ( !walkable(n) ) continue;
+      if ( wallBetween(selfDoc, cur, n, g.size) ) continue; // wall in the way — route around
       parents.set(k, cur);
       queue.push(n);
     }
@@ -306,11 +311,13 @@ export async function moveTowards(snap, plan, budgetFeet) {
 
   // Route to the goal: a single move is capped by Foundry's own per-move speed,
   // so for long transits hop along a BFS path over free cells (around blockers).
+  // A wall between us and a near goal gets the same BFS treatment — it re-routes
+  // around the wall, or lands on the closest reachable cell.
   const budgetCells = Math.max(Math.floor(budgetFeet / distance), 1);
   const maxHopCells = Math.min(budgetCells, 18); // stay under Foundry's per-move speed cap
   const goalDist = Math.hypot(goalCell.col - selfCell.col, goalCell.row - selfCell.row);
   let destinationCell = goalCell;
-  if ( goalDist > maxHopCells ) {
+  if ( (goalDist > maxHopCells) || wallBetween(selfDoc, selfCell, goalCell, size) ) {
     const step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc);
     if ( !step.cell ) {
       debug("movement: no path toward goal (best effort failed)");
@@ -339,6 +346,12 @@ export async function moveTowards(snap, plan, budgetFeet) {
 
 function pxToFeet(px, size, distance) {
   return (px / size) * distance;
+}
+
+/** Does the straight line between two cells cross a movement-blocking wall?
+ *  Unavailable collision testing counts as clear (no behavior change). */
+function wallBetween(selfDoc, cellA, cellB, size) {
+  return compat.moveBlocked(selfDoc, cellCenter(cellA, size), cellCenter(cellB, size)) === true;
 }
 
 /**
