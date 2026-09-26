@@ -212,6 +212,7 @@ export function makeToken(actor, {x = 1000, y = 1000, name = actor.name, size = 
     actorLink: true,
     object: {center: {x, y}, say: async () => {}},
     get center() { return {x: this.x, y: this.y}; },
+    update(data) { Object.assign(this, data); return Promise.resolve(this); },
     getDistance(other) { return (Math.hypot(this.x - other.x, this.y - other.y) / canvasState.size) * canvasState.distance; }
   };
   actor._tokens = [...(actor._tokens ?? []), doc];

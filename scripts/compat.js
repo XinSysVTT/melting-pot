@@ -375,6 +375,21 @@ export async function moveTokenTo(tokenDocument, x, y) {
   return true;
 }
 
+/**
+ * Rotate a token document to face its direction of travel. Uses the same mapping
+ * core applies after a drag-move (canvas/placeables/token.mjs:4223):
+ * rotation = toDegrees(ray.angle) - 90, where rotation 0 faces south.
+ * A separate awaited update before the move makes the token visibly turn, then walk.
+ */
+export async function updateTokenRotation(tokenDocument, rotation) {
+  if ( !tokenDocument ) return;
+  try {
+    await tokenDocument.update({rotation});
+  } catch (err) {
+    console.warn("[melting-pot] could not update token rotation:", err);
+  }
+}
+
 /* -------------------------------------------- */
 /*  Misc                                        */
 /* -------------------------------------------- */

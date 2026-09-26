@@ -4,7 +4,7 @@ import {test, describe} from "node:test";
 import assert from "node:assert/strict";
 import {makeActor, makeToken, canvasState, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 
-import {engageCell, standoffCell, fleeCell, nearestFreeCell} from "../scripts/movement.js";
+import {engageCell, standoffCell, fleeCell, nearestFreeCell, rotationTowards} from "../scripts/movement.js";
 
 const size = () => canvasState.size;
 const distance = () => canvasState.distance;
@@ -89,5 +89,35 @@ describe("movement: spacing", () => {
     assert.ok(cell);
     const cellsAway = Math.hypot((cell.col + 0.5) * 20 - 1000, (cell.row + 0.5) * 20 - 1000) / 20;
     assert.ok(cellsAway >= 2); // footprint separation for two width-1 tokens
+  });
+});
+
+describe("movement: facing while moving", () => {
+  // Core's rule (token.mjs:4223): rotation = toDegrees(atan2(dy, dx)) - 90 —
+  // rotation 0 faces south, 90 west, 180 north, 270 east.
+  const C = {x: 100, y: 100};
+
+  test("faces south (0°) when moving down", () => {
+    assert.equal(rotationTowards(C, {x: 100, y: 200}), 0);
+  });
+
+  test("faces west (90°) when moving left", () => {
+    assert.equal(rotationTowards(C, {x: 0, y: 100}), 90);
+  });
+
+  test("faces north (180°) when moving up", () => {
+    assert.equal(rotationTowards(C, {x: 100, y: 0}), 180);
+  });
+
+  test("faces east (270°) when moving right", () => {
+    assert.equal(rotationTowards(C, {x: 200, y: 100}), 270);
+  });
+
+  test("faces northeast (225°) on a diagonal", () => {
+    assert.equal(rotationTowards(C, {x: 200, y: 0}), 225);
+  });
+
+  test("returns null for a zero-length direction", () => {
+    assert.equal(rotationTowards(C, {x: 100, y: 100}), null);
   });
 });

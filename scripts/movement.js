@@ -258,6 +258,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
       const destination = cellCenter(free, size);
       debug(`movement: de-overlap from (${selfCenter.x},${selfCenter.y}) → cell ${JSON.stringify(free)}`);
       const oldX = selfDoc.x, oldY = selfDoc.y;
+      await faceTowards(selfDoc, destination);
       const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
       const moved = completed
         ? Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance))
@@ -278,6 +279,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
     }
     const destination = cellCenter(free, size);
     const oldX = selfDoc.x, oldY = selfDoc.y;
+    await faceTowards(selfDoc, destination);
     const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
     const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
     await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
@@ -325,6 +327,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // far as its speed allowed); when false, it was blocked. The engine loop
   // re-measures the actual position on the next iteration either way.
   const oldX = selfDoc.x, oldY = selfDoc.y;
+  await faceTowards(selfDoc, destination);
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
   const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
   if ( (moved <= 0) && !completed ) return {moved: 0, reason: "blocked"};
@@ -336,4 +339,24 @@ export async function moveTowards(snap, plan, budgetFeet) {
 
 function pxToFeet(px, size, distance) {
   return (px / size) * distance;
+}
+
+/**
+ * Token rotation degrees that face a point, mirroring core's own movement rule
+ * (canvas/placeables/token.mjs:4223): rotation = toDegrees(atan2(dy, dx)) - 90.
+ * Rotation 0 faces south; 90 west, 180 north, 270 east.
+ */
+export function rotationTowards(fromCenter, toPoint) {
+  const dx = toPoint.x - fromCenter.x;
+  const dy = toPoint.y - fromCenter.y;
+  if ( !dx && !dy ) return null;
+  return ((Math.atan2(dy, dx) * 180 / Math.PI) - 90 + 360) % 360;
+}
+
+/** Turn the token to face its movement destination before the move. */
+async function faceTowards(selfDoc, destination) {
+  const rotation = rotationTowards(tokenCenter(selfDoc), destination);
+  if ( rotation === null ) return;
+  if ( selfDoc.rotation === rotation ) return;
+  await compat.updateTokenRotation(selfDoc, rotation);
 }
