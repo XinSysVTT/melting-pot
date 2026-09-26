@@ -186,6 +186,12 @@ function standoffRange(b) {
  */
 function selectAttack(b, target) {
   const melee = meleeRangeFeet();
+  // Attack ranges are measured body-edge to body-edge; perception's distanceFeet is
+  // center-to-center. A size-4 brute touching a foe sits 4 ft out center-to-center —
+  // comparing that against a 2 ft reach made melee permanently out of range. Subtract
+  // both footprints' radii.
+  const reach = compat.edgeDistanceFeet(target.distanceFeet, target.tokenDocument, b.snap.self);
+  const targetRange = Number.isFinite(reach) ? reach : target.distanceFeet;
   const ranked = [];
   for ( const action of b.attackPool ) {
     const usage = action.usage ?? {};
@@ -197,7 +203,7 @@ function selectAttack(b, target) {
     } else {
       maxRange = Math.max(melee, Number.isFinite(declaredMax) ? declaredMax : 0);
     }
-    if ( target.distanceFeet > maxRange ) continue;
+    if ( targetRange > maxRange ) continue;
 
     // AOE discipline: region spells want a cluster — at least two enemies in the
     // effect area, otherwise the focus cost is wasted on a single victim
@@ -213,7 +219,7 @@ function selectAttack(b, target) {
       if ( near < TUNING.support.aoeMinCluster ) continue;
     }
 
-    let fit = (usage.isMelee && (target.distanceFeet <= melee)) ? 2 : usage.isRanged ? 2 : 1;
+    let fit = (usage.isMelee && (targetRange <= melee)) ? 2 : usage.isRanged ? 2 : 1;
     if ( b.isBoss && ((action.cost?.heroism ?? 0) > 0) ) fit += 2; // spend Heroism while it lasts
     const damage = estimateDamage(action);
     ranked.push({action, fit, damage: damage ?? -1, cost: compat.actionCost(action).action});

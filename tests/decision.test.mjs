@@ -2,7 +2,7 @@
 import "./helpers/mock.mjs";
 import {test, describe, beforeEach} from "node:test";
 import assert from "node:assert/strict";
-import {makeActor, makeSpell, makeEnemyEntry, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
+import {makeActor, makeSpell, makeEnemyEntry, makeToken, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 import {standardActions, makeSnapshot} from "./helpers/world.mjs";
 
 import {decide} from "../scripts/decision.js";
@@ -197,3 +197,21 @@ function healerSpells() {
 function buffSpells() {
   return [makeSpell({name: "Invisibility", rune: "illumination", gesture: "aspect", inflection: "eluding", cost: {action: 3, focus: 2}, target: {type: "self"}})];
 }
+
+describe("decision: edge-based melee reach", () => {
+  beforeEach(() => resetWorld());
+
+  test("a size-4 brute standing against a size-4 foe can strike", () => {
+    // Two size-4 tokens, centers 4 cells apart (80px on the 20px mock grid):
+    // center distance 4 ft on the 1ft grid, but edge-to-edge they are touching.
+    const actor = makeActor({name: "Brute", hp: [70, 70], ap: [6, 6], flags: {auto: true}});
+    actor.actions = standardActions();
+    const foe = makeActor({name: "Foe", hp: [70, 70], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    makeToken(actor, {x: 1000, y: 1000, size: 4});
+    const foeToken = makeToken(foe, {x: 1080, y: 1000, size: 4});
+    const entry = makeEnemyEntry(foe, {distance: 4});
+    entry.tokenDocument = foeToken.document ?? foeToken;
+    const plan = decide(actor, makeSnapshot(actor, [entry]), {budgetFeet: 48, rejected: new Set(), memory: {buffsUsed: new Set()}});
+    assert.equal(plan.type, "attack"); // not "move" — the strike is in reach
+  });
+});

@@ -132,6 +132,26 @@ export function distanceFeet(tokenA, tokenB) {
   return pointDistanceFeet(a, b);
 }
 
+/** Radius of a token's footprint in feet (half its width across). */
+function radiusFeet(token) {
+  const distance = canvas?.dimensions?.distance ?? 5;
+  return ((token?.width ?? 1) * distance) / 2;
+}
+
+/**
+ * Edge-to-edge distance in feet: the center-to-center distance minus both
+ * footprints' radii. Attack ranges are measured from the body edge, so a
+ * size-4 brute standing against a size-4 foe is at 0 ft reach even though
+ * their centers are 4 ft apart — the raw center distance made every melee
+ * attack permanently out of range for large tokens.
+ */
+export function edgeDistanceFeet(centerFt, tokenA, tokenB) {
+  if ( !Number.isFinite(centerFt) ) return centerFt;
+  const distance = canvas?.dimensions?.distance ?? 5;
+  const radius = (t) => ((t?.width ?? 1) * distance) / 2;
+  return centerFt - radius(tokenA) - radius(tokenB);
+}
+
 /** Feet between a pixel point and a token (for pre-move position comparisons). */
 export function distanceFeetFromPoint(token, point) {
   const center = token?.center ?? token?.object?.center ?? {x: token?.x ?? 0, y: token?.y ?? 0};

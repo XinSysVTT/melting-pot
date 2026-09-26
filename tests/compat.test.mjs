@@ -4,7 +4,7 @@ import {test, describe} from "node:test";
 import assert from "node:assert/strict";
 import {makeActor, makeSpell, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 
-import {isAffordable, attackRangeFeet, spellKind, healthFraction, isAttackAction, dispositionTowards, moveTokenTo} from "../scripts/compat.js";
+import {isAffordable, attackRangeFeet, spellKind, healthFraction, isAttackAction, dispositionTowards, moveTokenTo, edgeDistanceFeet} from "../scripts/compat.js";
 
 describe("compat: affordability", () => {
   test("checks action, focus and heroism pools", () => {
@@ -125,5 +125,19 @@ describe("compat: moveTokenTo", () => {
     const ok = await moveTokenTo(doc, 200, 100);
     assert.equal(ok, false);
     assert.equal(doc.x, 100); // no teleport fail-safe
+  });
+});
+
+describe("compat: edge distance", () => {
+  test("subtracts both footprints' radii from the center distance", () => {
+    // two size-4 tokens, centers 4 ft apart on the 1ft mock grid → touching edges
+    const a = {width: 4};
+    const b = {width: 4};
+    assert.equal(edgeDistanceFeet(4, a, b), 0);
+    assert.equal(edgeDistanceFeet(7.5, a, b), 3.5);
+  });
+
+  test("width-1 tokens lose half a foot per side on the mock grid", () => {
+    assert.equal(edgeDistanceFeet(3, {width: 1}, {width: 1}), 2);
   });
 });
