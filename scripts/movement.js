@@ -262,12 +262,11 @@ export async function moveTowards(snap, plan, budgetFeet) {
     if ( free && !sameCell(free, selfCell) ) {
       const destination = cellCenter(free, size);
       debug(`movement: de-overlap from (${selfCenter.x},${selfCenter.y}) → cell ${JSON.stringify(free)}`);
-      const oldX = selfDoc.x, oldY = selfDoc.y;
+      const before = tokenCenter(selfDoc);
       await faceTowards(selfDoc, destination);
-      const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
-      const moved = completed
-        ? Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance))
-        : 0;
+      await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+      const after = tokenCenter(selfDoc);
+      const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
       await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
       return {moved, reason: moved > 0 ? "moved" : "blocked"};
     }
@@ -283,10 +282,11 @@ export async function moveTowards(snap, plan, budgetFeet) {
       return {moved: 0, reason: "no-room"};
     }
     const destination = cellCenter(free, size);
-    const oldX = selfDoc.x, oldY = selfDoc.y;
+    const before = tokenCenter(selfDoc);
     await faceTowards(selfDoc, destination);
-    const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
-    const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
+    await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+    const after = tokenCenter(selfDoc);
+    const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
     await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
     return {moved, reason: moved > 0 ? "moved" : "blocked"};
   }
@@ -328,15 +328,16 @@ export async function moveTowards(snap, plan, budgetFeet) {
   let destination = cellCenter(destinationCell, size);
   debug(`movement: goal=${JSON.stringify(goalCell)} dest=(${Math.round(destination.x)},${Math.round(destination.y)}) budget=${budgetFeet}ft from=(${selfCenter.x},${selfCenter.y})`);
 
-  // Measure from the requested destination: Foundry v14 commits the doc position
-  // asynchronously as the animation plays, so reading selfDoc.x here races the
-  // commit. When move() resolves truthy the token reached the destination (or as
-  // far as its speed allowed); when false, it was blocked. The engine loop
-  // re-measures the actual position on the next iteration either way.
-  const oldX = selfDoc.x, oldY = selfDoc.y;
+  // Measure ACTUAL displacement: move() can resolve false (blocked, token-vs-token
+  // collision in combat, cost) while the requested destination is far away — booking
+  // the attempted distance as movement made the AI think it charged while standing
+  // still. move() resolves only after the movement workflow commits, so the placed
+  // document position is final here.
+  const before = tokenCenter(selfDoc);
   await faceTowards(selfDoc, destination);
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
-  const moved = Math.round(pxToFeet(Math.hypot(destination.x - oldX, destination.y - oldY), size, distance));
+  const after = tokenCenter(selfDoc);
+  const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
   if ( (moved <= 0) && !completed ) return {moved: 0, reason: "blocked"};
   debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
   // Walk-time pacing so the turn reads like a creature moving, not a teleport

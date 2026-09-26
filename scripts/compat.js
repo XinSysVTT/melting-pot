@@ -355,14 +355,21 @@ export function gridBounds() {
 }
 
 /**
- * Move a token to a pixel destination using the v14 pathfinding move workflow,
- * falling back to a direct document update. TokenDocument#move resolves to a boolean
- * (true = arrived, false = blocked/no path).
+ * Move a token so its CENTER lands on the given pixel point, using the v14
+ * pathfinding move workflow and falling back to a direct document update.
+ * TokenDocument#move resolves to a boolean (true = arrived, false = blocked).
+ * move() waypoints are the document's TOP-LEFT x/y, not the center — the intended
+ * center is offset by half the footprint here (verified live: a size-4 token's
+ * center otherwise lands two full cells off, into walls or other tokens).
  */
 export async function moveTokenTo(tokenDocument, x, y) {
+  const size = canvas?.dimensions?.size ?? 100;
+  const w = tokenDocument?.width ?? 1;
+  const h = tokenDocument?.height ?? tokenDocument?.width ?? 1;
+  const topLeft = { x: x - (w * size) / 2, y: y - (h * size) / 2 };
   if ( typeof tokenDocument.move === "function" ) {
     try {
-      const result = await tokenDocument.move({x, y});
+      const result = await tokenDocument.move(topLeft);
       const ok = (result === true) || (typeof result === "object" && result !== null && result.completed !== false);
       if ( ok ) return true;
       return false; // blocked — do not teleport through the obstruction
@@ -372,7 +379,7 @@ export async function moveTokenTo(tokenDocument, x, y) {
     }
   }
   // Legacy path only: no move() API available
-  await tokenDocument.update({x, y});
+  await tokenDocument.update(topLeft);
   return true;
 }
 

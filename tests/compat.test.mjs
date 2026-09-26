@@ -4,7 +4,7 @@ import {test, describe} from "node:test";
 import assert from "node:assert/strict";
 import {makeActor, makeSpell, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 
-import {isAffordable, attackRangeFeet, spellKind, healthFraction, isAttackAction, dispositionTowards} from "../scripts/compat.js";
+import {isAffordable, attackRangeFeet, spellKind, healthFraction, isAttackAction, dispositionTowards, moveTokenTo} from "../scripts/compat.js";
 
 describe("compat: affordability", () => {
   test("checks action, focus and heroism pools", () => {
@@ -96,5 +96,34 @@ describe("compat: allegiance", () => {
     const a = makeActor({disposition: TOKEN_DISPOSITIONS.HOSTILE});
     const b = makeActor({disposition: TOKEN_DISPOSITIONS.HOSTILE});
     assert.equal(dispositionTowards(a, b), TOKEN_DISPOSITIONS.FRIENDLY);
+  });
+});
+
+describe("compat: moveTokenTo", () => {
+  test("converts the intended center to the top-left waypoint move() expects", async () => {
+    let received = null;
+    const doc = {
+      width: 4,
+      height: 4,
+      move: async (wp) => { received = wp; return true; }
+    };
+    // mock canvas.dimensions.size = 20 → a size-4 footprint offsets by 40px
+    const ok = await moveTokenTo(doc, 100, 60);
+    assert.equal(ok, true);
+    assert.deepEqual(received, {x: 60, y: 20});
+  });
+
+  test("reports blocked when move() refuses, without teleporting", async () => {
+    const doc = {
+      width: 1,
+      height: 1,
+      x: 100,
+      y: 100,
+      move: async () => false,
+      update: async (data) => { Object.assign(doc, data); }
+    };
+    const ok = await moveTokenTo(doc, 200, 100);
+    assert.equal(ok, false);
+    assert.equal(doc.x, 100); // no teleport fail-safe
   });
 });
