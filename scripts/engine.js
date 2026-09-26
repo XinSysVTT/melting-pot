@@ -28,6 +28,10 @@ let _boundaryChain = Promise.resolve();
 /** Duplicate-execution locks keyed by combat:combatant:round:turn. */
 const _activeTurns = new Set();
 
+/** Consecutive dead/incapacitated auto-skips, reset whenever a turn actually runs. */
+let _autoSkips = 0;
+const MAX_AUTO_SKIPS = 20;
+
 /** Safety cap on decisions per turn (also guards against zero-cost action loops). */
 function maxStepsPerTurn() {
   const cap = Number(getSetting(SETTINGS.ACTION_CAP));
@@ -88,7 +92,7 @@ async function maybeAutomateTurn(combat, source) {
   const actor = combatant?.actor;
   if ( !actor || !combat?.started ) return;
 
-  if ( !isOptedIn(actor) ) return;
+  if ( !isOptedIn(actor) ) { _autoSkips = 0; return; } // a live (non-corpse) turn resets the skip streak
   // Group actors are managed through their member combatants — automating the group
   // document itself is not supported (yet)
   if ( actor.type === "group" ) {
@@ -103,7 +107,22 @@ async function maybeAutomateTurn(combat, source) {
     debug(`${actor.name} has an active player owner; skipping.`);
     return;
   }
-  if ( compat.isIncapacitated(actor) || compat.isDead(actor) ) return;
+  if ( compat.isIncapacitated(actor) || compat.isDead(actor) ) {
+    // A corpse holding the tracker stalls the whole chain — the early return used
+    // to dead-end the fight silently. With auto-cycle on, advance past it; the
+    // consecutive-skip cap keeps an all-dead tracker from spinning forever.
+    debug(`${actor.name} is incapacitated/dead; skipping their turn.`);
+    if ( getSetting(SETTINGS.AUTOCYCLE) && combat.started && !game.paused ) {
+      if ( _autoSkips < MAX_AUTO_SKIPS ) {
+        _autoSkips++;
+        await combat.nextTurn();
+      } else {
+        debug("too many consecutive skipped turns — leaving turn advancement to the GM.");
+      }
+    }
+    return;
+  }
+  _autoSkips = 0;
 
   const lock = `${combat.id}:${combatant.id}:${combat.round}:${combat.turn}`;
   if ( _activeTurns.has(lock) ) {
