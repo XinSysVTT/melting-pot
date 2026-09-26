@@ -331,11 +331,12 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // Measure ACTUAL displacement: move() can resolve false (blocked, token-vs-token
   // collision in combat, cost) while the requested destination is far away — booking
   // the attempted distance as movement made the AI think it charged while standing
-  // still. move() resolves only after the movement workflow commits, so the placed
-  // document position is final here.
+  // still. Partial moves commit their displacement asynchronously AFTER move()
+  // resolves, so give the doc a settle beat before reading it.
   const before = tokenCenter(selfDoc);
   await faceTowards(selfDoc, destination);
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+  await delay(TUNING.movement.commitSettleMs);
   const after = tokenCenter(selfDoc);
   const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
   if ( (moved <= 0) && !completed ) return {moved: 0, reason: "blocked"};

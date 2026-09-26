@@ -36,6 +36,7 @@ export const TUNING = {
     spacingCells: 1,      // cells within this Chebyshev distance of another creature count as occupied
     meleeRangeFactor: 1.6, // grid distance × this = "in engagement" band for melee fit
     walkPaceBase: 400,    // ms pause after any move (walk-time pacing)
+    commitSettleMs: 450,  // wait for Foundry's async doc commit after a partial/blocked move
     walkPacePerFoot: 50,  // extra ms per foot moved
     walkPaceMax: 2500
   },
