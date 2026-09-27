@@ -20,6 +20,15 @@ export function getFocus(combat) {
   return tokenId ? { tokenId } : null;
 }
 
+/** Display name for the current focus target, or null when unfocused. */
+export function focusName(combat) {
+  const focus = getFocus(combat);
+  if ( !focus ) return null;
+  return combat?.combatants?.find?.(c => (c.tokenId === focus.tokenId))?.name
+    ?? canvas.tokens.get(focus.tokenId)?.name
+    ?? "?";
+}
+
 export async function setFocus(combat, tokenId) {
   if ( !combat || !tokenId ) return;
   await combat.setFlag("melting-pot", FLAG, tokenId);

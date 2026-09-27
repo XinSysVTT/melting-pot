@@ -7,7 +7,7 @@ import {MODULE_ID, getSetting, setSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
 import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride, moraleOverride, setMoraleOverride, moraleImmune, setMoraleImmune, aggressionOverride, setAggressionOverride} from "./config.js";
 import {ARCHETYPES, inferenceLine} from "./archetypes.js";
-import {getFocus, setFocus, clearFocus} from "./focus.js";
+import {getFocus, setFocus, clearFocus, focusName} from "./focus.js";
 import {hasSnapshot, restoreBlockState} from "./snapshot.js";
 import {log} from "./logger.js";
 
@@ -66,9 +66,7 @@ function ensurePanelClass() {
       context.archetypes = Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label}));
       context.combatActive = !!game.combat?.started;
       const focus = getFocus(game.combat);
-      context.focusName = focus
-        ? (game.combat?.combatants.get(focus.tokenId)?.name ?? canvas.tokens.get(focus.tokenId)?.name ?? "?")
-        : null;
+      context.focusName = focusName(game.combat);
       context.entries = buildEntries();
       return context;
     }
