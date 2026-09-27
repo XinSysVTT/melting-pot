@@ -495,6 +495,23 @@ export function sightBlocked(tokenA, tokenB) {
 }
 
 /**
+ * Change a token's elevation in place (no planar movement) — the vertical-only
+ * waypoint of the movement workflow. Used when a horizontal approach is blocked
+ * but the creature can still climb or descend toward its target's height.
+ * The workflow clamps to what the creature's stride and the terrain allow.
+ */
+export async function changeTokenElevation(tokenDocument, elevation) {
+  if ( !tokenDocument || !Number.isFinite(elevation) ) return false;
+  const action = (elevation < (tokenDocument.elevation ?? 0)) ? "fly" : "climb";
+  try {
+    await tokenDocument.move({ elevation, action }, { animate: false });
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
  * Change the token's level the same way the changeLevel region behavior does once
  * its dialog is confirmed — a vertical move() that ignores walls — just without
  * the dialog, so automation does not stall on a prompt.

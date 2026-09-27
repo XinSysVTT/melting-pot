@@ -355,7 +355,15 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // count against the stride budget like planar feet do.
   const planarFt = Math.hypot(after.x - before.x, after.y - before.y) / size * distance;
   const elevDelta = Number(selfDoc.elevation ?? 0) - elevBefore;
-  const moved = Math.round(Math.hypot(planarFt, elevDelta));
+  let moved = Math.round(Math.hypot(planarFt, elevDelta));
+  if ( (moved <= 0) && !completed && elevation ) {
+    // Horizontally wedged (crowds, walls): a vertical-only waypoint can still
+    // climb or descend toward the target's height — that alone is engagement progress
+    await compat.changeTokenElevation(selfDoc, elevation.elevation);
+    await delay(TUNING.movement.commitSettleMs);
+    elevDelta = Number(selfDoc.elevation ?? 0) - elevBefore;
+    moved = Math.round(Math.abs(elevDelta));
+  }
   if ( (moved <= 0) && !completed ) return {moved: 0, reason: "blocked"};
   debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
   // Walk-time pacing so the turn reads like a creature moving, not a teleport
