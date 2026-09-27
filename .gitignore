@@ -10,3 +10,6 @@
 Thumbs.db
 *.log
 .zcode/
+
+# Release zips are built outside the repo
+*.zip

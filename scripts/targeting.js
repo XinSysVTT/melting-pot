@@ -1,4 +1,5 @@
 import {TUNING} from "./tuning.js";
+import {sharedCount} from "./memory.js";
 import {debug} from "./logger.js";
 
 /**
@@ -69,10 +70,4 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
   }
   debug("targeting: picked", best?.actor?.name, "score", bestScore.toFixed(1));
   return best;
-}
-
-function sharedCount(memory, targetActorId, actorId) {
-  const set = memory.sharedTargets?.get?.(targetActorId);
-  if ( !set ) return 0;
-  return set.has(actorId) ? set.size - 1 : set.size;
 }

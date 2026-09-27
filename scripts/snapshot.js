@@ -12,7 +12,9 @@ import {debug, log} from "./logger.js";
 /** The stored snapshot for the current combat. */
 let snapshot = null;
 
-const TRACKED_RESOURCES = ["health", "wounds", "madness", "morale", "action", "focus", "heroism"];
+// Morale/nerve is deliberately NOT tracked here — it is an actor flag, and Undo
+// restores positions and resource pools, not nerve state.
+const TRACKED_RESOURCES = ["health", "wounds", "madness", "action", "focus", "heroism"];
 
 /** Capture positions and resource pools for all combatants. */
 export function captureBlockState(combat) {

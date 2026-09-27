@@ -1,10 +1,10 @@
 /** Tests for movement planning: engagement, standoff, fleeing, spacing. */
 import "./helpers/mock.mjs";
-import {test, describe} from "node:test";
+import {test, describe, beforeEach} from "node:test";
 import assert from "node:assert/strict";
 import {makeActor, makeToken, canvasState, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 
-import {engageCell, standoffCell, fleeCell, nearestFreeCell, rotationTowards, approachStep, standCell} from "../scripts/movement.js";
+import {engageCell, standoffCell, fleeCell, nearestFreeCell, rotationTowards, approachStep, standCell, moveTowards} from "../scripts/movement.js";
 
 const size = () => canvasState.size;
 const distance = () => canvasState.distance;
@@ -192,5 +192,49 @@ describe("movement: wall-aware pathing", () => {
     installWalls(selfToken, [{x: 1020, min: 975, max: 1015}]);
     const cell = standCell({col: 50, row: 50}, {col: 54, row: 50}, selfToken, null);
     assert.deepEqual(cell, {col: 51, row: 51}); // southeast — toward the target, around the wall
+  });
+});
+
+describe("movement: blocked-approach safety", () => {
+  beforeEach(() => resetWorld());
+
+  // Regression: v0.16.1 crashed here with "Assignment to constant variable" —
+  // desiredElevation is set on nearly every approach, and a fully-blocked move
+  // (wall, crowded doorway) hit the vertical-retry path that reassigned a const.
+  test("a fully blocked approach returns moved 0 instead of throwing", async () => {
+    const actor = makeActor({name: "Stuck", hp: [70, 70]});
+    const selfToken = makeToken(actor, {x: 1000, y: 1000});
+    const selfDoc = selfToken.document ?? selfToken;
+    selfDoc.elevation = 5;
+    const foe = makeActor({name: "Foe", disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const foeToken = makeToken(foe, {x: 1060, y: 1000});
+    const foeDoc = foeToken.document ?? foeToken;
+    selfDoc.move = async () => false; // Foundry refuses every movement
+
+    const entry = {
+      actor: foe,
+      tokenDocument: foeDoc,
+      token: foeToken,
+      disposition: TOKEN_DISPOSITIONS.HOSTILE,
+      distanceFeet: 3,
+      healthPct: 1,
+      incapacitated: false,
+      cell: {col: 53, row: 50},
+      elevation: 0,
+      levelId: null,
+      sameLevel: true,
+      verticalDeltaFt: -5,
+      sightBlocked: false
+    };
+    const plan = {
+      type: "move", target: entry,
+      profile: {prefersRanged: false, standoffPct: 0},
+      reason: "attack", desiredRange: 0,
+      desiredElevation: 0 // elevation request present — the crash trigger
+    };
+    const result = await moveTowards(
+      {self: selfDoc, selfToken},
+      plan, 48);
+    assert.deepEqual(result, {moved: 0, reason: "blocked"});
   });
 });

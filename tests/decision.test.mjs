@@ -121,14 +121,16 @@ describe("decision: support casting", () => {
     assert.equal(plan.actionId, "heavyStrike");
   });
 
-  test("self-buffs once per combat when hurt", () => {
+  test("proposes a self-buff when hurt without burning it before execution", () => {
     installSpells();
     const actor = actorWith({spells: buffSpells(), hp: [30, 70], ap: [6, 6], focus: [5, 5]});
     const memory = {buffsUsed: new Set()};
     const enemy = enemyAt("V", 2);
     const plan = decide(actor, makeSnapshot(actor, [enemy]), {budgetFeet: 0, rejected: new Set(), memory});
     assert.equal(plan.actionId, "spell.illumination.aspect.eluding");
-    assert.ok(memory.buffsUsed.has(`${actor.id}:spell.illumination.aspect.eluding`));
+    // The decision must NOT mark the buff spent — only the engine does that after
+    // the cast succeeds, so a rejected cast no longer burns the buff for the fight
+    assert.ok(!memory.buffsUsed.has(`${actor.id}:spell.illumination.aspect.eluding`));
   });
 
   test("will not repeat a buff already raised this combat", () => {

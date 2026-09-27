@@ -354,7 +354,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // roof or climbing toward a foe is real progress toward engagement and must
   // count against the stride budget like planar feet do.
   const planarFt = Math.hypot(after.x - before.x, after.y - before.y) / size * distance;
-  const elevDelta = Number(selfDoc.elevation ?? 0) - elevBefore;
+  let elevDelta = Number(selfDoc.elevation ?? 0) - elevBefore;
   let moved = Math.round(Math.hypot(planarFt, elevDelta));
   if ( (moved <= 0) && !completed && elevation ) {
     // Horizontally wedged (crowds, walls): a vertical-only waypoint can still

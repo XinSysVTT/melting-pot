@@ -173,9 +173,9 @@ export function decide(actor, snap, ctx) {
       if ( d < bestDist ) { bestDist = d; transition = t; }
     }
     const destinationLevelId = transition
-      ? (target.levelId ?? transition.levels.find(l => (l !== b.selfLevelId)) ?? null)
+      ? (target.levelId ?? transition.levels.find(l => (l !== b.snap.selfLevelId)) ?? null)
       : null;
-    if ( transition && destinationLevelId && (destinationLevelId !== b.selfLevelId) ) {
+    if ( transition && destinationLevelId && (destinationLevelId !== b.snap.selfLevelId) ) {
       debug("decision: move (seek level transition →", transition.name, ")");
       return {
         type: "move", target, profile: b.profile, reason: "level", desiredRange: 0,
@@ -349,7 +349,8 @@ function supportPlan(b) {
     if ( engaged || hurt ) {
       const buff = buffSpells[0];
       debug("decision: support buff", buff.id);
-      b.memory?.buffsUsed?.add(`${b.actor.id}:${buff.id}`);
+      // Marked as spent by the engine only after the cast actually succeeds —
+      // marking it here burned the buff for the whole fight on a rejected cast
       return {type: "attack", actionId: buff.id, label: buff.name ?? buff.id, target: null};
     }
   }
