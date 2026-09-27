@@ -59,7 +59,9 @@ export function snapshot(actor) {
       elevation: level.elevation,
       levelId: level.levelId,
       sameLevel: (level.levelId ?? null) === (selfLevel.levelId ?? null),
-      verticalDeltaFt: level.elevation - selfLevel.elevation
+      verticalDeltaFt: level.elevation - selfLevel.elevation,
+      // Line of sight: a wall between us makes attacks pointless (targets inside houses)
+      sightBlocked: compat.sightBlocked(tokenDocument, doc)
     };
     if ( disposition === D.HOSTILE ) enemies.push(entry);
     else if ( disposition === D.FRIENDLY ) allies.push(entry);

@@ -229,6 +229,8 @@ function selectAttack(b, target) {
   const ranked = [];
   for ( const action of b.attackPool ) {
     const usage = action.usage ?? {};
+    // Line of sight: no shooting (or swinging) through the walls of a house
+    if ( target.sightBlocked === true ) continue;
     if ( !usage.isRanged && !sameLevel ) continue; // no melee across levels
     const declaredMax = compat.attackRangeFeet(action, b.actor);
     let maxRange;

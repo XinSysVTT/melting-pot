@@ -28,7 +28,8 @@ export const TUNING = {
     grudgeScale: 0.3,     // grudge → score multiplier
     persistenceBonus: 25, // keep last turn's target (no flip-flopping)
     spreadPenalty: 15,    // per ally who already picked the same target this round
-    alliesEngagingPenalty: 8
+    alliesEngagingPenalty: 8,
+    blindTargetPenalty: 30 // target behind a sight-blocking wall (no clear shot)
   },
 
   /* Movement */

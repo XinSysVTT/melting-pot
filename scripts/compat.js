@@ -469,6 +469,23 @@ export function nearLevelTransition(tokenDocument, transition) {
 }
 
 /**
+ * Is a sight-blocking wall (or similar) between the two tokens? Uses the shooter's
+ * own sight collision test — the same check a player's arrow would face. Returns
+ * true (blocked), false (clear); unavailable collision data counts as clear.
+ */
+export function sightBlocked(tokenA, tokenB) {
+  const shooter = tokenA?.object ?? tokenA;
+  if ( typeof shooter?.checkCollision !== "function" ) return false;
+  const target = tokenB?.center ?? tokenB?.object?.center ?? tokenB;
+  if ( !target ) return false;
+  try {
+    return shooter.checkCollision(target, { type: "sight", mode: "any" }) === true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
  * Change the token's level the same way the changeLevel region behavior does once
  * its dialog is confirmed — a vertical move() that ignores walls — just without
  * the dialog, so automation does not stall on a prompt.

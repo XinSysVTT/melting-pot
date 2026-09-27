@@ -35,6 +35,9 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
     const verticallyUnreachable = Math.abs(enemy.verticalDeltaFt ?? 0) > TUNING.vertical.meleeVerticalLimit;
     const levelPenalty = ((enemy.sameLevel === false) || (meleeProfile && verticallyUnreachable))
       ? TUNING.vertical.crossLevelPenalty : 0;
+    // Line of sight: a target behind walls can't be attacked from here — prefer
+    // visible foes, or approach the house when nothing else remains
+    const sightPenalty = (enemy.sightBlocked === true) ? TUNING.targeting.blindTargetPenalty : 0;
 
     // Flanking: engaging this enemy raises its Flanked stage; allies already
     // engaged with it waste their bonus, so spread attackers instead
@@ -57,7 +60,8 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
     const spreadPenalty = (memory?.sharedTargets ? sharedCount(memory, enemy.actor.id, actorId) : 0) * TUNING.targeting.spreadPenalty;
 
     const score = finishBonus + flankBonus + grudgeBonus + persistenceBonus
-      - (alliesEngaging * TUNING.targeting.alliesEngagingPenalty) - spreadPenalty - distancePenalty - levelPenalty;
+      - (alliesEngaging * TUNING.targeting.alliesEngagingPenalty) - spreadPenalty - distancePenalty
+      - levelPenalty - sightPenalty;
     if ( score > bestScore ) {
       bestScore = score;
       best = enemy;

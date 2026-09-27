@@ -204,3 +204,27 @@ describe("targeting: vertical preference", () => {
     assert.equal(best.actor.name, "Grounded");
   });
 });
+
+describe("decision: line of sight", () => {
+  beforeEach(() => resetWorld());
+
+  test("no attacks against a sight-blocked target", () => {
+    const actor = makeActor({name: "Sniper", flags: {auto: true}});
+    actor.actions = {
+      shot: {id: "shot", name: "Shot", usage: {isAttack: true, isMelee: false, isRanged: true, hasDice: true}, cost: {action: 3}, range: {maximum: 60}, target: {type: "single"}},
+      defend: {id: "defend", usage: {isAttack: false}, cost: {action: 2}, range: {}, target: {type: "self"}}
+    };
+    const entry = sameLevelEnemy("Indoors", 25);
+    entry.sightBlocked = true; // inside the General Store
+    const plan = decide(actor, makeSnapshot(actor, [entry], {selfToken: null}), context({budgetFeet: 0}));
+    assert.notEqual(plan?.type, "attack"); // no arrows through walls
+  });
+
+  test("a visible target is preferred over an indoor one", () => {
+    const indoors = sameLevelEnemy("Indoors", 5);
+    indoors.sightBlocked = true;
+    const outdoors = sameLevelEnemy("Outdoors", 25);
+    const best = pickTarget([indoors, outdoors], BRUTE_PROFILE, {actorId: "act0001"});
+    assert.equal(best.actor.name, "Outdoors");
+  });
+});
