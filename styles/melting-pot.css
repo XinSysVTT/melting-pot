@@ -192,3 +192,7 @@
   opacity: 0.7;
   min-width: 80px;
 }
+
+.mp-toolbar .mp-focusname {
+  font-weight: 600;
+}

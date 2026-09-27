@@ -12,6 +12,12 @@
     <input type="checkbox" name="lethalGuard" {{checked lethalGuard}}>
     {{localize "PANEL.LethalGuard"}}
   </label>
+  <label title="{{localize 'PANEL.FocusHint'}}">
+    <span class="mp-fieldlabel">{{localize "PANEL.FocusLabel"}}</span>
+    <span class="mp-focusname">{{#if focusName}}{{focusName}}{{else}}{{localize "PANEL.FocusNone"}}{{/if}}</span>
+  </label>
+  <button type="button" data-action="focusTargeted" title="{{localize 'PANEL.FocusHint'}}">{{localize "PANEL.FocusTargeted"}}</button>
+  {{#if focusName}}<button type="button" data-action="clearFocus">{{localize "PANEL.FocusClear"}}</button>{{/if}}
   <button type="button" data-action="refresh">{{localize "PANEL.Refresh"}}</button>
   <button type="button" data-action="undo" {{#unless canUndo}}disabled{{/unless}}>{{localize "PANEL.Undo"}}</button>
   <button type="submit" class="bright">{{localize "PANEL.Save"}}</button>

@@ -102,6 +102,11 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Seek transitions: when the chosen target lives on another level and nothing in the pool can reach it, the AI walks to the nearest `changeLevel` region serving the target's level and changes level directly — the same document move the region behavior applies after its confirmation dialog, minus the dialog, so automation never stalls on a prompt. The decision loop then refreshes on the new level. With no serving transition it defends instead of grinding the wall.
 - ⏳ Elevation tactics (high-ground preference, ledge drops, climb paths within a level) — deferred.
 
+### M10 — GM focus fire ✅ shipped in 0.15.0
+- ✅ The GM targets one token and presses the Focus hotkey or panel button: every automated combatant makes it their priority target across rounds — overriding score and even disposition (neutrals and bystanders included) — until cleared.
+- ✅ Physical rules still apply to a focused target: LOS, levels, and reach gate the attacks; "as needed" means the AI paths to it (stairs included) rather than shooting through walls.
+- ✅ Cleared via the same controls, automatically when the target goes down, or with the combat itself. Public API: setFocus(tokenId)/clearFocus().
+
 ## Review fixes (0.8.x)
 
 An external code review (post-0.8.0) found and this release fixed: a ReferenceError in the turn loop ('getMemory(combat)' referencing an out-of-scope binding — regressed in the 0.8.0 refactor and missed because engine.js has no unit coverage), a NaN morale path that persisted corrupted flags, duplicate setting registration, a destructive shared attribution baseline that starved grudge/debrief tracking, the lethal-blow guard checking the attack roll instead of the resolved damage record, token x/y treated as center when it is the top-left corner (verified live), and several smaller items. The attribution pipeline is now a single dispatcher with registered consumers.

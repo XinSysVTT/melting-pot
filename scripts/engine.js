@@ -20,6 +20,7 @@ import {getMemory, recordTargetChoice, recordLastTarget} from "./memory.js";
 import {captureBlockState} from "./snapshot.js";
 import {recordTurn as recordTrace} from "./trace.js";
 import {newTurn as newDialogueTurn, say as sayLine, announce} from "./dialogue.js";
+import {getFocus, clearFocus} from "./focus.js";
 import {delay} from "./utils.js";
 
 /** Serialized combat-boundary work: every hook handler queues here. */
@@ -205,7 +206,7 @@ async function runTurn(actor, combatant, combat = game.combat) {
     const moraleState = stateFor(actor);
     const b0 = {profile: resolveArchetype(actor)};
     const memory = getMemory(combat ?? game.combat);
-    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory});
+    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory, focus: getFocus(combat)});
     if ( !plan ) break;
 
     if ( plan.type === "move" || plan.type === "flee" ) {
@@ -330,6 +331,16 @@ async function runTurn(actor, combatant, combat = game.combat) {
     feet: feetMoved,
     errors: rejected.size ? [...rejected].join("+") : ""
   });
+
+  // Focus bookkeeping: a designated target that went down releases the focus
+  const focus = getFocus(combat);
+  if ( focus ) {
+    const focusActor = canvas.tokens.get(focus.tokenId)?.actor;
+    if ( focusActor && (compat.isDead(focusActor) || compat.isIncapacitated(focusActor)) ) {
+      await clearFocus(combat);
+      compat.whisperGM(game.i18n.format("NOTIFY.FocusCleared", {name: focusActor.name}));
+    }
+  }
   if ( moraleState?.disposition === DISPOSITIONS.ROUTING ) sayLine(tokenDocument, "rout", 0.7);
   else if ( moraleState?.disposition === DISPOSITIONS.WAVERING ) sayLine(tokenDocument, "waver", 0.5);
 

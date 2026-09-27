@@ -14,6 +14,8 @@ import {registerDebriefHooks} from "./debrief.js";
 import * as trace from "./trace.js";
 import {registerUIHooks, openPanel} from "./ui.js";
 import {registerSheetHooks} from "./sheet.js";
+import {setFocus, clearFocus} from "./focus.js";
+import * as compat from "./compat.js";
 import {isCrucible} from "./compat.js";
 import {log, warn} from "./logger.js";
 
@@ -43,6 +45,8 @@ Hooks.once("ready", () => {
     forceAutomateTurn: forceAutomateCurrentTurn,
     undoBlock: () => restoreBlockState(game.combat),
     openPanel,
+    setFocus: async (tokenId) => { await setFocus(game.combat, tokenId); },
+    clearFocus: () => clearFocus(game.combat),
     trace
   };
   log("public API exposed — game.modules.get('melting-pot').api");
@@ -67,6 +71,28 @@ function registerKeybindings() {
     restricted: true,
     default: [],
     onDown: () => forceAutomateCurrentTurn()
+  });
+  game.keybindings.register(MODULE_ID, "focusTarget", {
+    name: "KEYB.Focus",
+    hint: "KEYB.FocusHint",
+    restricted: true,
+    default: [],
+    onDown: async () => {
+      const combat = game.combat;
+      if ( !combat?.started ) {
+        ui.notifications.warn(game.i18n.format("NOTIFY.FocusNeedsCombat"));
+        return;
+      }
+      const targets = [...(game.user.targets ?? [])];
+      if ( targets.length === 1 ) {
+        const token = targets[0];
+        await setFocus(combat, token.document?.id ?? token.id);
+        compat.whisperGM(game.i18n.format("NOTIFY.FocusSet", {name: token.name}));
+      } else {
+        await clearFocus(combat);
+        compat.whisperGM(game.i18n.localize("NOTIFY.FocusClearedManual"));
+      }
+    }
   });
   game.keybindings.register(MODULE_ID, "undoBlock", {
     name: "KEYB.Undo",

@@ -61,7 +61,12 @@
     },
     "Refresh": "Refresh",
     "Save": "Save Changes",
-    "OpenSettings": "Module Settings"
+    "OpenSettings": "Module Settings",
+    "FocusLabel": "AI Focus",
+    "FocusNone": "—",
+    "FocusTargeted": "Focus My Target",
+    "FocusClear": "Clear Focus",
+    "FocusHint": "Target one token (T or click), then press this: every automated combatant makes it their priority target until cleared."
   },
   "KEYB": {
     "Toggle": "Toggle Automation",
@@ -69,7 +74,9 @@
     "Force": "Force-Automate Current Turn",
     "ForceHint": "Play the current combatant's turn right now, even if it is not opted in.",
     "Undo": "Undo AI Block",
-    "UndoHint": "Restore all combatants to their state before the AI started acting."
+    "UndoHint": "Restore all combatants to their state before the AI started acting.",
+    "Focus": "AI Focus Target",
+    "FocusHint": "With exactly one token targeted: all automated combatants focus it until cleared. With no target: clear the focus."
   },
   "NOTIFY": {
     "NotCrucible": "Melting Pot requires the Crucible game system and does nothing in this world.",
@@ -81,7 +88,12 @@
     "NoGrid": "Automated movement requires a square grid; movement skipped this turn.",
     "ApNotSpent": "{action} on {name} did not spend Action Points — aborting the rest of the turn as a precaution.",
     "ActiveOwner": "{name} has an active player owner — refusing to automate.",
-    "LethalBlow": "☠ Lethal blow held: {actor}'s attack on {target} would drop them to 0 health. The strike is awaiting your confirmation in chat."
+    "LethalBlow": "☠ Lethal blow held: {actor}'s attack on {target} would drop them to 0 health. The strike is awaiting your confirmation in chat.",
+    "FocusSet": "🎯 AI focus set: {name}. All automated combatants will prioritize it until cleared.",
+    "FocusCleared": "AI focus cleared — {name} is down.",
+    "FocusClearedManual": "AI focus cleared.",
+    "FocusNeedsOne": "Target exactly one token to set the AI focus.",
+    "FocusNeedsCombat": "No active encounter — AI focus needs a running combat."
   },
   "CONTEXT": {
     "Configure": "Melting Pot: Configure Automation"

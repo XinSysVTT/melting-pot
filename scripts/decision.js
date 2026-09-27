@@ -104,11 +104,29 @@ export function decide(actor, snap, ctx) {
     // nobody left to fear — fall through to normal behavior
   }
 
-  // 2. No enemies → hold position defensively
-  if ( !b.enemies.length ) return fillerPlan(b);
+  // 1.5 GM focus fire: a designated target overrides scoring entirely — including
+  //     the empty-field check, since a focused bystander may not be a disposition
+  //     enemy at all. Every physical rule still applies to a focused target (LOS,
+  //     levels, reach): "as needed" means the AI paths to it, not that walls stop
+  //     mattering.
+  let focusTarget = null;
+  if ( ctx.focus?.tokenId ) {
+    const entry = (snap.all ?? []).find(e => e.tokenDocument?.id === ctx.focus.tokenId);
+    if ( entry && !entry.incapacitated ) {
+      focusTarget = entry;
+      debug("decision: focus target", entry.actor.name, "(GM designation)");
+    } else if ( entry ) {
+      debug("decision: focus target is down — falling back to normal targeting");
+    } else {
+      debug("decision: focus target not perceivable — falling back to normal targeting");
+    }
+  }
 
-  // 3. Pick a target (weights: wounds, distance, flanking, grudges, persistence, spread)
-  const target = pickTarget(b.enemies, b.profile, {
+  // 2. No enemies and no focus → hold position defensively
+  if ( !b.enemies.length && !focusTarget ) return fillerPlan(b);
+
+  // 3. Target: the GM's designation, otherwise scored selection
+  const target = focusTarget ?? pickTarget(b.enemies, b.profile, {
     preferRanged: b.profile.prefersRanged,
     selfToken: snap.selfToken,
     memory: b.memory,

@@ -7,6 +7,7 @@ import {MODULE_ID, getSetting, setSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
 import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride, moraleOverride, setMoraleOverride, moraleImmune, setMoraleImmune, aggressionOverride, setAggressionOverride} from "./config.js";
 import {ARCHETYPES, inferenceLine} from "./archetypes.js";
+import {getFocus, setFocus, clearFocus} from "./focus.js";
 import {hasSnapshot, restoreBlockState} from "./snapshot.js";
 import {log} from "./logger.js";
 
@@ -45,7 +46,9 @@ function ensurePanelClass() {
       actions: {
         refresh: MeltingPotPanel.#onRefresh,
         toggleMaster: MeltingPotPanel.#onToggleMaster,
-        undo: MeltingPotPanel.#onUndo
+        undo: MeltingPotPanel.#onUndo,
+        focusTargeted: MeltingPotPanel.#onFocusTargeted,
+        clearFocus: MeltingPotPanel.#onClearFocus
       }
     };
 
@@ -62,6 +65,10 @@ function ensurePanelClass() {
       context.canUndo = hasSnapshot(game.combat);
       context.archetypes = Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label}));
       context.combatActive = !!game.combat?.started;
+      const focus = getFocus(game.combat);
+      context.focusName = focus
+        ? (game.combat?.combatants.get(focus.tokenId)?.name ?? canvas.tokens.get(focus.tokenId)?.name ?? "?")
+        : null;
       context.entries = buildEntries();
       return context;
     }
@@ -97,6 +104,24 @@ function ensurePanelClass() {
       const result = await restoreBlockState(game.combat);
       log("undo:", result);
       ui.notifications.info(`Melting Pot: restored ${result.restored} combatants.`);
+      this.render({force: true});
+    }
+
+    /** Focus fire: the GM's currently targeted token becomes the AI's priority target. */
+    static async #onFocusTargeted() {
+      const targets = [...(game.user.targets ?? [])];
+      if ( targets.length !== 1 ) {
+        ui.notifications.warn(game.i18n.format("NOTIFY.FocusNeedsOne"));
+        return;
+      }
+      const token = targets[0];
+      await setFocus(game.combat, token.document?.id ?? token.id);
+      compat.whisperGM(game.i18n.format("NOTIFY.FocusSet", {name: token.name}));
+      this.render({force: true});
+    }
+
+    static async #onClearFocus() {
+      await clearFocus(game.combat);
       this.render({force: true});
     }
 

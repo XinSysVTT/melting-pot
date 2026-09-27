@@ -36,6 +36,8 @@ export function snapshot(actor) {
   const enemies = [];
   /** @type {PerceivedCombatant[]} */
   const allies = [];
+  /** @type {PerceivedCombatant[]} */
+  const all = [];
 
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
@@ -65,12 +67,13 @@ export function snapshot(actor) {
     };
     if ( disposition === D.HOSTILE ) enemies.push(entry);
     else if ( disposition === D.FRIENDLY ) allies.push(entry);
+    all.push(entry); // everything perceivable — GM focus fire may designate any of these
   }
 
   return {
     self: tokenDocument, selfToken: token, selfCell,
     selfHealthPct: compat.healthFraction(actor),
     selfLevelId: selfLevel.levelId, selfElevation: selfLevel.elevation,
-    enemies, allies
+    enemies, allies, all
   };
 }
