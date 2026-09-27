@@ -141,3 +141,20 @@ describe("compat: edge distance", () => {
     assert.equal(edgeDistanceFeet(3, {width: 1}, {width: 1}), 2);
   });
 });
+
+describe("compat: elevation waypoints", () => {
+  test("an elevation request rides the move waypoint with its action", async () => {
+    let received = null;
+    const doc = { width: 4, height: 4, move: async (wp) => { received = wp; return true; } };
+    await moveTokenTo(doc, 100, 60, { elevation: 12, action: "fly" });
+    assert.deepEqual(received, { x: 60, y: 20, elevation: 12, action: "fly" });
+  });
+
+  test("no elevation request keeps the waypoint planar", async () => {
+    let received = null;
+    const doc = { width: 1, height: 1, move: async (wp) => { received = wp; return true; } };
+    await moveTokenTo(doc, 100, 60);
+    assert.deepEqual(received, { x: 90, y: 50 });
+    assert.equal("elevation" in received, false);
+  });
+});

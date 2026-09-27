@@ -382,15 +382,24 @@ export function gridBounds() {
  * move() waypoints are the document's TOP-LEFT x/y, not the center — the intended
  * center is offset by half the footprint here (verified live: a size-4 token's
  * center otherwise lands two full cells off, into walls or other tokens).
+ * `elevation` (absolute ft) requests a vertical change toward the value; the
+ * movement workflow clamps it per the creature's own stride/surfaces, so a
+ * descending drake lands over successive hops and a climbing creature rises
+ * only as fast as it legitimately can. Verified live.
  */
-export async function moveTokenTo(tokenDocument, x, y) {
+export async function moveTokenTo(tokenDocument, x, y, {elevation = null, action = "walk"} = {}) {
   const size = canvas?.dimensions?.size ?? 100;
   const w = tokenDocument?.width ?? 1;
   const h = tokenDocument?.height ?? tokenDocument?.width ?? 1;
   const topLeft = { x: x - (w * size) / 2, y: y - (h * size) / 2 };
+  const waypoint = { x: topLeft.x, y: topLeft.y };
+  if ( (elevation !== null) && Number.isFinite(elevation) ) {
+    waypoint.elevation = elevation;
+    waypoint.action = action;
+  }
   if ( typeof tokenDocument.move === "function" ) {
     try {
-      const result = await tokenDocument.move(topLeft);
+      const result = await tokenDocument.move(waypoint);
       const ok = (result === true) || (typeof result === "object" && result !== null && result.completed !== false);
       if ( ok ) return true;
       return false; // blocked — do not teleport through the obstruction
@@ -400,7 +409,7 @@ export async function moveTokenTo(tokenDocument, x, y) {
     }
   }
   // Legacy path only: no move() API available
-  await tokenDocument.update(topLeft);
+  await tokenDocument.update(waypoint);
   return true;
 }
 

@@ -100,7 +100,8 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Level perception: every combatant carries its elevation and level id; targets are tagged same-level / cross-level with a vertical delta in feet.
 - ✅ Attack rules: melee never crosses levels; ranged fires in 3D (the vertical delta counts against range). Targeting penalizes cross-level enemies so reachable foes are preferred when any exist.
 - ✅ Seek transitions: when the chosen target lives on another level and nothing in the pool can reach it, the AI walks to the nearest `changeLevel` region serving the target's level and changes level directly — the same document move the region behavior applies after its confirmation dialog, minus the dialog, so automation never stalls on a prompt. The decision loop then refreshes on the new level. With no serving transition it defends instead of grinding the wall.
-- ⏳ Elevation tactics (high-ground preference, ledge drops, climb paths within a level) — deferred.
+- ✅ Elevation engagement (0.16.0): approach moves travel vertically toward the target's elevation (fly/climb by direction), with the movement workflow clamping every hop to the creature's own stride and the terrain surfaces — a hovering drake descends to fight, a ground hunter climbs toward an elevated foe, each at its legitimate speed. Vertical displacement counts against the stride budget like planar feet.
+- ⏳ High-ground preference and ledge-drop tactics — deferred.
 
 ### M10 — GM focus fire ✅ shipped in 0.15.0
 - ✅ The GM targets one token and presses the Focus hotkey or panel button: every automated combatant makes it their priority target across rounds — overriding score and even disposition (neutrals and bystanders included) — until cleared.

@@ -192,12 +192,16 @@ export function decide(actor, snap, ctx) {
   const advancing = !wavering && !b.exposed;
   if ( b.budgetFeet > 0 && (tooClose || advancing) ) {
     debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${b.budgetFeet}ft)`);
+    // Approach moves also adjust elevation toward the target — a hovering drake
+    // descends to engage, a ground hunter climbs toward an elevated foe. The
+    // movement workflow clamps each hop to what the creature can actually do.
     return {
       type: "move",
       target,
       profile: b.profile,
       reason: tooClose ? "kite" : "attack",
-      desiredRange: standoff
+      desiredRange: standoff,
+      desiredElevation: tooClose ? null : (Number.isFinite(target.elevation) ? target.elevation : null)
     };
   }
 

@@ -338,11 +338,24 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // still. Partial moves commit their displacement asynchronously AFTER move()
   // resolves, so give the doc a settle beat before reading it.
   const before = tokenCenter(selfDoc);
+  const elevBefore = Number(selfDoc.elevation ?? 0);
   await faceTowards(selfDoc, destination);
-  const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+  // Approach moves also travel vertically toward the target's elevation: a hovering
+  // drake descends as it closes, a hunter climbs. The workflow clamps each hop to
+  // what the creature's stride and the terrain surfaces actually allow, and
+  // resolves false when it cannot proceed — same accounting as planar moves.
+  const elevation = (plan.desiredElevation != null)
+    ? { elevation: plan.desiredElevation, action: (plan.desiredElevation < elevBefore) ? "fly" : "climb" }
+    : null;
+  const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y, elevation ?? {});
   await delay(TUNING.movement.commitSettleMs);
   const after = tokenCenter(selfDoc);
-  const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
+  // 3D displacement: planar movement plus the elevation delta — descending from a
+  // roof or climbing toward a foe is real progress toward engagement and must
+  // count against the stride budget like planar feet do.
+  const planarFt = Math.hypot(after.x - before.x, after.y - before.y) / size * distance;
+  const elevDelta = Number(selfDoc.elevation ?? 0) - elevBefore;
+  const moved = Math.round(Math.hypot(planarFt, elevDelta));
   if ( (moved <= 0) && !completed ) return {moved: 0, reason: "blocked"};
   debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
   // Walk-time pacing so the turn reads like a creature moving, not a teleport
