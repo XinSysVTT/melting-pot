@@ -121,6 +121,17 @@ export function isHostileTowards(actor, other) {
 }
 
 /**
+ * Passive awareness total — the system's own stealth-observation gate sorts
+ * observers on `actor.skills.awareness.passive`. Read through both faces
+ * defensively (the system is pre-1.0); null when unavailable.
+ */
+export function awarenessPassive(actor) {
+  return actor?.skills?.awareness?.passive
+    ?? actor?.system?.skills?.awareness?.passive
+    ?? null;
+}
+
+/**
  * Distance in scene units (feet) between two TokenDocuments.
  */
 export function distanceFeet(tokenA, tokenB) {

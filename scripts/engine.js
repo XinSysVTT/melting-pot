@@ -16,7 +16,7 @@ import {executePlan} from "./executor.js";
 import {moveTowards} from "./movement.js";
 import {stateFor, DISPOSITIONS} from "./morale.js";
 import {resolveArchetype} from "./archetypes.js";
-import {getMemory, recordTargetChoice, recordLastTarget} from "./memory.js";
+import {getMemory, recordTargetChoice, recordLastTarget, noteSightings} from "./memory.js";
 import {captureBlockState} from "./snapshot.js";
 import {recordTurn as recordTrace} from "./trace.js";
 import {newTurn as newDialogueTurn, say as sayLine, announce} from "./dialogue.js";
@@ -193,6 +193,7 @@ async function runTurn(actor, combatant, combat = game.combat) {
   let actionsTaken = 0;
   let feetMoved = 0;
   let lastTargetName = null;
+  let searchedThisTurn = false;
   const rejected = new Set(); // actions the system refused this turn — try something else
 
   for ( let step = 0; step < maxStepsPerTurn(); step++ ) {
@@ -206,7 +207,10 @@ async function runTurn(actor, combatant, combat = game.combat) {
     const moraleState = stateFor(actor);
     const b0 = {profile: resolveArchetype(actor)};
     const memory = getMemory(combat ?? game.combat);
-    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory, focus: getFocus(combat)});
+    // Every visible enemy pins its position in the shared last-known store —
+    // this is what hidden-target pursuit hunts from when sight breaks later
+    noteSightings(memory, actor, snap.enemies, combat?.round ?? 0);
+    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory, focus: getFocus(combat), searched: searchedThisTurn});
     if ( !plan ) break;
 
     if ( plan.type === "move" || plan.type === "flee" ) {
@@ -214,6 +218,7 @@ async function runTurn(actor, combatant, combat = game.combat) {
       announce(tokenDocument, plan.reason === "flee" ? "Falling back!"
         : plan.reason === "kite" ? "Keeping my distance!"
         : plan.reason === "stand" ? "Standing up!"
+        : plan.reason === "pursue" ? `Hunting for ${plan.target.actor.name}!`
         : `Moving in on ${plan.target.actor.name}!`);
       // Retreating creatures escape first so leaving engagement does not provoke
       // reactive strikes from the creatures they are fleeing
@@ -282,6 +287,8 @@ async function runTurn(actor, combatant, combat = game.combat) {
       actionsTaken++;
       // A self-buff counts as spent only once it actually went through
       if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${actor.id}:${plan.actionId}`);
+      // One search per turn at a last-known position — then the filler defends
+      if ( plan.actionId === "search" ) searchedThisTurn = true;
       // Skirmisher strike-and-fade: hit, then Escape + step out of engagement
       // before the enemy can answer, if Action Points remain
       if ( (b0?.profile?.id === "skirmisher") && (compat.actionPoints(actor).value >= 2) && plan.target ) {

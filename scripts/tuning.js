@@ -56,5 +56,12 @@ export const TUNING = {
     crossLevelPenalty: 30,     // target-scoring penalty for an enemy on another level
     transitionArriveCells: 1.5, // how close to a level transition counts as "standing in it"
     meleeVerticalLimit: 4      // ft — beyond this, melee profiles deprioritize the target
+  },
+
+  /* Hidden-target pursuit (M12) */
+  hidden: {
+    maxAgeRounds: 3,       // forget a sighting after this many rounds without re-sighting
+    arrivalCells: 1,       // within this distance of the last-known cell, search instead of move
+    shareAwarenessMin: 12  // passive awareness needed to act on an ALLY's sighting (system base 12)
   }
 };

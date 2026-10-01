@@ -52,6 +52,7 @@ const settingDefaults = {
   "melting-pot.lethalGuard": true,
   "melting-pot.dialogue": true,
   "melting-pot.dialogueFreq": 100,
+  "melting-pot.hiddenPursuit": true,
   "melting-pot.debrief": true,
   "melting-pot.debug": false
 };
@@ -207,8 +208,9 @@ export function makeActor(opts = {}) {
 }
 
 /** Attach a token document to an actor (registers it on the canvas).
- *  x/y are the token CENTER, matching Foundry v12+ TokenDocument semantics. */
-export function makeToken(actor, {x = 1000, y = 1000, name = actor.name, size = 1} = {}) {
+ *  x/y are the token CENTER, matching Foundry v12+ TokenDocument semantics.
+ *  hidden marks the token undetected (perception lists it as a presence only). */
+export function makeToken(actor, {x = 1000, y = 1000, name = actor.name, size = 1, hidden = false} = {}) {
   const doc = {
     id: nextId("tok"),
     name,
@@ -217,6 +219,7 @@ export function makeToken(actor, {x = 1000, y = 1000, name = actor.name, size = 
     x, y,
     width: size,
     elevation: 0,
+    hidden,
     disposition: actor.getDisposition(),
     actorLink: true,
     object: {center: {x, y}, say: async () => {}},

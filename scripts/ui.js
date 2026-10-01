@@ -62,6 +62,7 @@ function ensurePanelClass() {
       context.enabled = getSetting(SETTINGS.ENABLE);
       context.debug = getSetting(SETTINGS.DEBUG);
       context.lethalGuard = getSetting(SETTINGS.LETHAL_GUARD);
+      context.hiddenPursuit = getSetting(SETTINGS.HIDDEN_PURSUIT);
       context.canUndo = hasSnapshot(game.combat);
       context.archetypes = Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label}));
       context.combatActive = !!game.combat?.started;
@@ -90,6 +91,7 @@ function ensurePanelClass() {
       await setSetting(SETTINGS.ENABLE, data.enabled === "on" || data.enabled === true);
       await setSetting(SETTINGS.DEBUG, data.debug === "on" || data.debug === true);
       await setSetting(SETTINGS.LETHAL_GUARD, data.lethalGuard === "on" || data.lethalGuard === true);
+      await setSetting(SETTINGS.HIDDEN_PURSUIT, data.hiddenPursuit === "on" || data.hiddenPursuit === true);
       log("configuration saved");
       this.render({force: true});
     }

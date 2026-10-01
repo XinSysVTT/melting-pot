@@ -18,6 +18,7 @@ export const SETTINGS = {
   AUTOCYCLE: "autocycle",
   DIALOGUE: "dialogue",
   DIALOGUE_FREQ: "dialogueFreq",
+  HIDDEN_PURSUIT: "hiddenPursuit",
   DEBRIEF: "debrief",
   DEBUG: "debug"
 };
@@ -134,6 +135,15 @@ export function registerSettings() {
     type: Number,
     default: 100,
     range: {min: 0, max: 100, step: 5}
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.HIDDEN_PURSUIT, {
+    name: "Hidden-Target Pursuit",
+    hint: "When nothing is visible to fight, hunt the last-known position of a hidden enemy and search it. Sightings are shared between automated allies.",
+    scope: "world",
+    config: false, // toggled from the control panel
+    type: Boolean,
+    default: true
   });
 
   game.settings.register(MODULE_ID, SETTINGS.DEBRIEF, {

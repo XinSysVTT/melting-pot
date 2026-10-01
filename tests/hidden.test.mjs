@@ -1,0 +1,233 @@
+/** Tests for hidden-target pursuit (M12): sightings, pursuit, search, sharing. */
+import "./helpers/mock.mjs";
+import {test, describe} from "node:test";
+import assert from "node:assert/strict";
+import {makeActor, makeToken, makeCombat, makeEnemyEntry, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
+import {standardActions, makeSnapshot} from "./helpers/world.mjs";
+
+import {decide} from "../scripts/decision.js";
+import {getMemory, noteSightings, lastKnownOf, forgetTarget} from "../scripts/memory.js";
+import {snapshot} from "../scripts/perception.js";
+import {TUNING} from "../scripts/tuning.js";
+import {DISPOSITIONS} from "../scripts/morale.js";
+
+function searchActions() {
+  return {
+    ...standardActions(),
+    search: {id: "search", name: "Search", usage: {isAttack: false}, cost: {action: 2}, range: {}, target: {type: "self"}}
+  };
+}
+
+function hunter(name = "Hunter") {
+  const actor = makeActor({name, hp: [70, 70], ap: [6, 6]});
+  actor.actions = searchActions();
+  return actor;
+}
+
+/** Snapshot for pursuit tests: self at cell (0,0), no visible enemies. */
+function hiddenSnap(actor, hidden = [], enemies = []) {
+  const doc = actor.getActiveTokens(true, true)[0]?.document ?? null;
+  return {
+    self: doc, selfToken: null,
+    selfCell: {col: 0, row: 0},
+    selfHealthPct: 1,
+    selfLevelId: null, selfElevation: 0,
+    enemies, allies: [], all: [...enemies], hidden
+  };
+}
+
+function ctxFor(actor, memory, over = {}) {
+  return {budgetFeet: 30, rejected: new Set(), morale: null, memory, focus: null, searched: false, ...over};
+}
+
+/** A hidden hostile presence (FRIENDLY disposition reads as hostile to the default HOSTILE watcher). */
+function hiddenFoe(name = "Sneak", {x = 1300} = {}) {
+  const foe = makeActor({name, hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+  const doc = makeToken(foe, {x, hidden: true});
+  return {actor: foe, tokenDocument: doc, disposition: TOKEN_DISPOSITIONS.HOSTILE};
+}
+
+function memoryFor() {
+  const memory = getMemory(makeCombat([]));
+  memory.lastKnown.clear(); // combat ids repeat across tests — start every test from a clean store
+  return memory;
+}
+
+describe("perception: hidden presences", () => {
+  test("a hidden enemy is excluded from targeting but listed as a presence", () => {
+    resetWorld();
+    const watcher = hunter();
+    makeToken(watcher, {x: 1000, y: 1000});
+    makeToken(makeActor({name: "Sneak", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY}), {x: 1200, y: 1000, hidden: true});
+    const snap = snapshot(watcher);
+    assert.equal(snap.enemies.length, 0);
+    assert.equal(snap.all.length, 0);
+    assert.equal(snap.hidden.length, 1);
+    assert.equal(snap.hidden[0].actor.name, "Sneak");
+    assert.equal(snap.hidden[0].cell, undefined, "the live position must not leak into the snapshot");
+  });
+
+  test("a dead hidden token is not worth hunting", () => {
+    resetWorld();
+    const watcher = hunter();
+    makeToken(watcher, {x: 1000, y: 1000});
+    const corpse = makeActor({name: "Ghost", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    corpse.system.isDead = true;
+    makeToken(corpse, {x: 1200, y: 1000, hidden: true});
+    assert.equal(snapshot(watcher).hidden.length, 0);
+  });
+});
+
+describe("memory: last-known positions", () => {
+  test("sightings pin, refresh, and can be forgotten", () => {
+    const memory = memoryFor();
+    noteSightings(memory, {id: "a1"}, [{actor: {id: "foe1"}, cell: {col: 3, row: 2}, levelId: "lower", elevation: 0, incapacitated: false}], 1);
+    assert.deepEqual(lastKnownOf(memory, "foe1").cell, {col: 3, row: 2});
+    assert.equal(lastKnownOf(memory, "foe1").witness, "a1");
+    noteSightings(memory, {id: "a2"}, [{actor: {id: "foe1"}, cell: {col: 9, row: 9}, levelId: "lower", elevation: 0, incapacitated: false}], 2);
+    assert.deepEqual(lastKnownOf(memory, "foe1").cell, {col: 9, row: 9}, "the freshest sighting wins");
+    forgetTarget(memory, "foe1");
+    assert.equal(lastKnownOf(memory, "foe1"), null);
+  });
+
+  test("incapacitated enemies are not pinned", () => {
+    const memory = memoryFor();
+    noteSightings(memory, {id: "a1"}, [{actor: {id: "downed"}, cell: {col: 1, row: 1}, levelId: null, elevation: 0, incapacitated: true}], 1);
+    assert.equal(lastKnownOf(memory, "downed"), null);
+  });
+});
+
+describe("decision: hidden-target pursuit", () => {
+  test("with no visible enemy, closes on the last-known cell", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    memory.lastKnown.set(sneak.actor.id, {cell: {col: 6, row: 0}, levelId: null, elevation: 0, round: 1, witness: actor.id});
+    const plan = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory));
+    assert.equal(plan.type, "move");
+    assert.equal(plan.reason, "pursue");
+    assert.deepEqual(plan.goalCell, {col: 6, row: 0});
+    assert.equal(plan.target.actor.name, "Sneak");
+  });
+
+  test("at the last-known cell it searches — once per turn", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    memory.lastKnown.set(sneak.actor.id, {cell: {col: 0, row: 0}, levelId: null, elevation: 0, round: 1, witness: actor.id});
+    const search = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory));
+    assert.equal(search.type, "attack");
+    assert.equal(search.actionId, "search");
+    const after = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory, {searched: true}));
+    assert.equal(after.type, "filler", "a second search is refused — the filler defends instead");
+  });
+
+  test("stale sightings go cold and are dropped from memory", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    memory.lastKnown.set(sneak.actor.id, {cell: {col: 6, row: 0}, levelId: null, elevation: 0, round: 1, witness: actor.id});
+    game.combat.round = 1 + TUNING.hidden.maxAgeRounds;
+    const plan = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory));
+    assert.equal(plan.type, "filler");
+    assert.equal(lastKnownOf(memory, sneak.actor.id), null, "the expired entry is forgotten");
+  });
+
+  test("an ally's sighting needs passive awareness to act on", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    memory.lastKnown.set(sneak.actor.id, {cell: {col: 6, row: 0}, levelId: null, elevation: 0, round: 1, witness: "ally-id"});
+
+    actor.skills = {awareness: {passive: TUNING.hidden.shareAwarenessMin - 2}};
+    const dim = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory));
+    assert.equal(dim.type, "filler", "too unaware to have overheard the report");
+
+    actor.skills = {awareness: {passive: TUNING.hidden.shareAwarenessMin + 2}};
+    const sharp = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory));
+    assert.equal(sharp.reason, "pursue");
+  });
+
+  test("a sighting on another level is not chased (yet)", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    memory.lastKnown.set(sneak.actor.id, {cell: {col: 6, row: 0}, levelId: "upper", elevation: 50, round: 1, witness: actor.id});
+    const plan = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory));
+    assert.equal(plan.type, "filler");
+  });
+
+  test("wavering combatants hold ground instead of hunting", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    memory.lastKnown.set(sneak.actor.id, {cell: {col: 6, row: 0}, levelId: null, elevation: 0, round: 1, witness: actor.id});
+    const plan = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory, {morale: {disposition: DISPOSITIONS.WAVERING}}));
+    assert.equal(plan.type, "filler");
+  });
+
+  test("pursuit respects the movement budget", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    memory.lastKnown.set(sneak.actor.id, {cell: {col: 6, row: 0}, levelId: null, elevation: 0, round: 1, witness: actor.id});
+    const plan = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory, {budgetFeet: 0}));
+    assert.equal(plan.type, "filler");
+  });
+
+  test("a visible enemy outranks the hunt", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    memory.lastKnown.set(sneak.actor.id, {cell: {col: 6, row: 0}, levelId: null, elevation: 0, round: 1, witness: actor.id});
+    const visible = makeActor({name: "Visible", hp: [80, 80], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const plan = decide(actor, hiddenSnap(actor, [sneak], [makeEnemyEntry(visible, {distance: 3})]), ctxFor(actor, memory));
+    assert.equal(plan.type, "attack");
+  });
+
+  test("GM focus designates a hidden target through its last-known position", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    // A non-hostile presence is only huntable when the GM designates it
+    const bystander = makeActor({name: "Bystander", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const doc = makeToken(bystander, {x: 1300, hidden: true});
+    const presence = {actor: bystander, tokenDocument: doc, disposition: TOKEN_DISPOSITIONS.FRIENDLY};
+    const memory = memoryFor();
+    memory.lastKnown.set(bystander.id, {cell: {col: 7, row: 0}, levelId: null, elevation: 0, round: 1, witness: "someone-else"});
+
+    const unfocused = decide(actor, hiddenSnap(actor, [presence]), ctxFor(actor, memory));
+    assert.equal(unfocused.type, "filler", "non-hostile and unfocused: no hunt");
+
+    const focused = decide(actor, hiddenSnap(actor, [presence]), ctxFor(actor, memory, {focus: {tokenId: doc.id}}));
+    assert.equal(focused.type, "move", "the GM designation reaches through the concealment");
+    assert.equal(focused.reason, "pursue");
+    assert.deepEqual(focused.goalCell, {col: 7, row: 0});
+  });
+
+  test("with no sighting memory, an empty field just defends", () => {
+    resetWorld();
+    const actor = hunter();
+    makeToken(actor, {x: 1000, y: 1000});
+    const sneak = hiddenFoe();
+    const memory = memoryFor();
+    const plan = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory));
+    assert.equal(plan.type, "filler");
+  });
+});

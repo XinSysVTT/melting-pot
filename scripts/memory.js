@@ -5,6 +5,8 @@
  *   grudges        — how much damage each enemy has dealt to each opted-in actor
  *   lastTargets    — the target each actor chose last turn (persistence: no flip-flopping)
  *   sharedTargets  — which targets opted-in allies already picked this round (spread the team)
+ *   lastKnown      — last-known position of each enemy (M12): refreshed on every sighting,
+ *                    aged by combat round, consumed by hidden-target pursuit
  *
  * State lives in a module-level store keyed to the combat id; it resets when a new
  * combat starts and survives page reloads only within the session.
@@ -12,14 +14,14 @@
 import {onPoolLoss} from "./attribution.js";
 import {debug} from "./logger.js";
 
-let store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set()};
+let store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set(), lastKnown: new Map()};
 
 /** The memory store for the active combat (reset when the combat changes). */
 export function getMemory(combat) {
   const id = combat?.id ?? null;
   if ( store.combatId !== id ) {
     debug("memory: new combat store", id);
-    store = {combatId: id, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set()};
+    store = {combatId: id, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set(), lastKnown: new Map()};
   }
   // Shared-target counts are per-round
   if ( combat && (store.round !== combat.round) ) {
@@ -58,9 +60,40 @@ export function recordLastTarget(memory, actorId, targetActorId) {
   if ( memory && targetActorId ) memory.lastTargets.set(actorId, targetActorId);
 }
 
+/* -------------------------------------------- */
+/*  Last-known positions (hidden-target pursuit) */
+/* -------------------------------------------- */
+
+/** Pin fresh sightings: every enemy the witness can currently see updates that
+ *  enemy's entry in the shared store. Called once per decision step with the
+ *  perception snapshot's enemy list. */
+export function noteSightings(memory, witness, enemies, round) {
+  if ( !memory?.lastKnown ) return;
+  for ( const e of enemies ) {
+    if ( !e?.actor || e.incapacitated ) continue;
+    memory.lastKnown.set(e.actor.id, {
+      cell: e.cell,
+      levelId: e.levelId ?? null,
+      elevation: e.elevation ?? 0,
+      round,
+      witness: witness?.id ?? null
+    });
+  }
+}
+
+/** The last-known-position entry for a target, or null. */
+export function lastKnownOf(memory, targetActorId) {
+  return memory?.lastKnown?.get(targetActorId) ?? null;
+}
+
+/** Drop a target's last-known entry (expired, or no longer relevant). */
+export function forgetTarget(memory, targetActorId) {
+  memory?.lastKnown?.delete(targetActorId);
+}
+
 export function registerMemoryHooks() {
   onPoolLoss((actor, lost, attacker) => _recordGrudge(actor, lost, attacker));
-  Hooks.on("deleteCombat", () => { store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set()}; });
+  Hooks.on("deleteCombat", () => { store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set(), lastKnown: new Map()}; });
 }
 
 /** Record a grudge entry against the attacker. */

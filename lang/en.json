@@ -26,6 +26,8 @@
     "MasterToggleHint": "No turns are automated while this is off, regardless of per-actor opt-ins.",
     "LethalGuard": "Lethal blow guard",
     "LethalGuardHint": "Leave attacks that would drop a combatant to 0 health unconfirmed for the GM to resolve by hand.",
+    "HiddenPursuit": "Hidden-target pursuit",
+    "HiddenPursuitHint": "When nothing is visible to fight, hunt the last-known position of a hidden enemy and search it.",
     "Undo": "Undo AI block",
     "Morale": "Nerve",
     "Aggression": "Aggro",

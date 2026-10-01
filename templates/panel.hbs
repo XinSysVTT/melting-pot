@@ -12,6 +12,10 @@
     <input type="checkbox" name="lethalGuard" {{checked lethalGuard}}>
     {{localize "PANEL.LethalGuard"}}
   </label>
+  <label title="{{localize 'PANEL.HiddenPursuitHint'}}">
+    <input type="checkbox" name="hiddenPursuit" {{checked hiddenPursuit}}>
+    {{localize "PANEL.HiddenPursuit"}}
+  </label>
   <label title="{{localize 'PANEL.FocusHint'}}">
     <span class="mp-fieldlabel">{{localize "PANEL.FocusLabel"}}</span>
     <span class="mp-focusname">{{#if focusName}}{{focusName}}{{else}}{{localize "PANEL.FocusNone"}}{{/if}}</span>

@@ -235,13 +235,16 @@ export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc
 /**
  * Move according to a move plan.
  * @param {object} snap      perception snapshot for the acting actor
- * @param {object} plan      {type:"move"|"flee", target, profile, reason, desiredRange}
+ * @param {object} plan      {type:"move"|"flee", target, profile, reason, desiredRange,
+ *                           goalCell?} — pursuit plans carry a goalCell and a target
+ *                           that is only an identity (the hidden token's live position
+ *                           must not influence the route)
  * @param {number} budgetFeet remaining repositioning budget this turn
  * @returns {Promise<{moved: number, reason: string}>} moved feet (0 when no move happened)
  */
 export async function moveTowards(snap, plan, budgetFeet) {
   const selfDoc = snap.self;
-  const targetDoc = plan.target.tokenDocument;
+  const targetDoc = plan.target?.tokenDocument ?? null;
   const {size, distance} = compat.gridInfo();
 
   if ( !compat.isSquareGrid() ) {
@@ -250,9 +253,9 @@ export async function moveTowards(snap, plan, budgetFeet) {
   }
 
   const selfCenter = tokenCenter(selfDoc);
-  const targetCenter = tokenCenter(targetDoc);
+  const targetCenter = targetDoc ? tokenCenter(targetDoc) : null;
   const selfCell = pointToCell(selfCenter, size);
-  const targetCell = pointToCell(targetCenter, size);
+  const targetCell = targetDoc ? pointToCell(targetCenter, size) : null;
 
   // De-overlap: if our token is visually stacked on another creature (not the
   // target), slide to the nearest free cell first — this un-stacks pre-placed
@@ -293,20 +296,23 @@ export async function moveTowards(snap, plan, budgetFeet) {
 
   // Already in the desired position?
   const desiredRange = plan.desiredRange ?? 0;
-  const currentDistance = plan.target.distanceFeet;
-  if ( plan.profile.prefersRanged && (currentDistance <= desiredRange * 1.1) ) {
+  if ( plan.target && plan.profile.prefersRanged
+    && (plan.target.distanceFeet <= desiredRange * 1.1) ) {
     return {moved: 0, reason: "in-standoff"};
   }
 
-  // Goal selection: a level-transition plan walks to the transition's point; flee /
-  // standoff / engagement goals otherwise.
-  const goalCell = plan.transition
-    ? pointToCell({x: plan.transition.x, y: plan.transition.y}, size)
-    : plan.reason === "flee"
-      ? fleeCell(snap, plan, size, distance, budgetFeet)
-      : plan.profile.prefersRanged
-        ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self, targetDoc)
-        : engageCell(selfCell, targetCell, snap.self, targetDoc);
+  // Goal selection: a pursuit plan walks straight to its remembered cell; a
+  // level-transition plan walks to the transition's point; flee / standoff /
+  // engagement goals otherwise.
+  const goalCell = plan.goalCell
+    ? plan.goalCell
+    : plan.transition
+      ? pointToCell({x: plan.transition.x, y: plan.transition.y}, size)
+      : plan.reason === "flee"
+        ? fleeCell(snap, plan, size, distance, budgetFeet)
+        : plan.profile.prefersRanged
+          ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self, targetDoc)
+          : engageCell(selfCell, targetCell, snap.self, targetDoc);
 
   if ( !goalCell || sameCell(goalCell, selfCell) ) {
     debug(`movement: no goal (goal=${JSON.stringify(goalCell)}, self=${JSON.stringify(selfCell)}, target=${JSON.stringify(targetCell)})`);

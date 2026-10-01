@@ -12,6 +12,7 @@
  * Plan shapes:
  *   {type: "attack", actionId, target}              — execute an attack/spell against target
  *   {type: "move", target, profile, reason, desiredRange} — reposition
+ *   {type: "move", target, profile, reason: "pursue", goalCell} — hunt a hidden enemy's last-known position
  *   {type: "flee", target, profile, reason: "flee"} — rout: escape + run
  *   {type: "filler", actionId}                      — spend remaining AP defensively
  *   null                                            — end the turn
@@ -21,7 +22,8 @@ import {pickTarget} from "./targeting.js";
 import {resolveArchetype} from "./archetypes.js";
 import {DISPOSITIONS} from "./morale.js";
 import {TUNING} from "./tuning.js";
-import {tokenCenter} from "./utils.js";
+import {tokenCenter, cellDistance} from "./utils.js";
+import {getSetting, SETTINGS} from "./settings.js";
 import {debug} from "./logger.js";
 
 /** Universal actions the MVP deliberately never invokes. */
@@ -68,6 +70,8 @@ function buildBehaviorContext(actor, snap, ctx) {
     memory: ctx.memory ?? null,
     enemies: snap.enemies.filter(e => !e.incapacitated),
     allies: snap.allies ?? [],
+    hidden: snap.hidden ?? [],
+    searched: ctx.searched ?? false,
     selfHealthPct: snap.selfHealthPct,
     isBoss: isBossLike(actor),
     prone: compat.hasStatus(actor, "prone"),
@@ -121,8 +125,16 @@ export function decide(actor, snap, ctx) {
     }
   }
 
-  // 2. No enemies and no focus → hold position defensively
-  if ( !b.enemies.length && !focusTarget ) return fillerPlan(b);
+  // 2. Nobody visible to fight: hunt a hidden enemy's last-known position, or hold
+  //    defensively. A GM-focused target that is hidden counts too — the designation
+  //    overrides score; pursuit is what makes it actionable.
+  if ( !b.enemies.length && !focusTarget ) {
+    if ( getSetting(SETTINGS.HIDDEN_PURSUIT) ) {
+      const hunt = pursuitPlan(b, ctx.focus?.tokenId ?? null);
+      if ( hunt ) return hunt;
+    }
+    return fillerPlan(b);
+  }
 
   // 3. Target: the GM's designation, otherwise scored selection
   const target = focusTarget ?? pickTarget(b.enemies, b.profile, {
@@ -211,6 +223,68 @@ export function decide(actor, snap, ctx) {
 /* -------------------------------------------- */
 /*  Pipeline helpers (pure over the context)    */
 /* -------------------------------------------- */
+
+/**
+ * Hidden-target pursuit (M12): nothing is visible, but memory remembers where a
+ * hidden enemy was last seen. Close on that cell, then search it. The hidden
+ * token's LIVE position is never consulted — only the remembered cell — so the
+ * decision cannot leak where the creature actually is. Sightings recorded by
+ * allies count as "heard about it": acting on one takes passive awareness.
+ */
+function pursuitPlan(b, focusTokenId) {
+  const memory = b.memory;
+  if ( !memory?.lastKnown || !b.hidden.length ) return null;
+  const round = game.combat?.round ?? 0;
+
+  const candidates = [];
+  for ( const entry of b.hidden ) {
+    const seen = memory.lastKnown.get(entry.actor.id);
+    if ( !seen ) continue; // never seen — nothing to hunt on
+    const age = round - seen.round;
+    if ( age >= TUNING.hidden.maxAgeRounds ) {
+      memory.lastKnown.delete(entry.actor.id); // stale — the trail has gone cold
+      continue;
+    }
+    const focused = !!focusTokenId && (entry.tokenDocument?.id === focusTokenId);
+    if ( (entry.disposition !== CONST.TOKEN_DISPOSITIONS.HOSTILE) && !focused ) continue;
+    // An ally's report needs the awareness to have overheard it; own sightings are free
+    if ( (seen.witness !== b.actor.id) && !focused ) {
+      const passive = compat.awarenessPassive(b.actor);
+      if ( (passive != null) && (passive < TUNING.hidden.shareAwarenessMin) ) continue;
+    }
+    if ( (seen.levelId ?? null) !== (b.snap.selfLevelId ?? null) ) continue; // cross-level pursuit: not yet
+    candidates.push({entry, seen, focused, distance: cellDistance(b.snap.selfCell, seen.cell)});
+  }
+  const chosen = candidates.sort((a, b2) =>
+    ((b2.focused ? 1 : 0) - (a.focused ? 1 : 0)) || (a.distance - b2.distance))[0];
+  if ( !chosen ) return null;
+
+  debug("decision: hidden pursuit →", chosen.entry.actor.name, "@", JSON.stringify(chosen.seen.cell),
+    `(${chosen.distance} cells away, age ${round - chosen.seen.round}${chosen.focused ? ", GM focus" : ""})`);
+
+  // At the last-known cell: search it once per turn, then let the filler defend
+  if ( chosen.distance <= TUNING.hidden.arrivalCells ) {
+    if ( b.searched ) return null;
+    const search = compat.actions(b.actor)?.search;
+    // "search" is in UNSUPPORTED for the offensive pool; hunting invokes it deliberately
+    if ( search && !b.rejected.has("search") && (b.ap > 0) && compat.isAffordable(search, b.actor) ) {
+      debug("decision: searching the last known position of", chosen.entry.actor.name);
+      return {type: "attack", actionId: "search", label: `Searching for ${chosen.entry.actor.name}!`, target: null};
+    }
+    return null;
+  }
+
+  // Otherwise close on the remembered cell — wavering and exposed combatants hold ground
+  if ( (b.morale?.disposition === DISPOSITIONS.WAVERING) || b.exposed || (b.budgetFeet <= 0) ) return null;
+  return {
+    type: "move",
+    target: {actor: chosen.entry.actor, tokenDocument: chosen.entry.tokenDocument},
+    profile: b.profile,
+    reason: "pursue",
+    desiredRange: 0,
+    goalCell: chosen.seen.cell
+  };
+}
 
 /** Preferred engagement distance in feet for a ranged profile: longest attack reach (spells included). */
 function standoffRange(b) {

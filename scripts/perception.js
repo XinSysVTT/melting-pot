@@ -38,13 +38,25 @@ export function snapshot(actor) {
   const allies = [];
   /** @type {PerceivedCombatant[]} */
   const all = [];
+  /** Hidden tokens: still on the scene but undetected. Identity only — their live
+   *  position is deliberately NOT included, so decisions can never leak it into
+   *  targeting. Hidden-target pursuit works from memory's last-known positions. */
+  const hidden = [];
+  const hiddenSeen = new Set();
 
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
     const other = doc.actor;
     if ( !other || (other === actor) ) continue;
     if ( other.type === "group" ) continue; // group aggregates are not individual combatants
-    if ( doc.hidden === true ) continue; // undetected creatures cannot be perceived
+    if ( doc.hidden === true ) {
+      // Undetected presence — remembered, not perceived. Corpses are not worth hunting.
+      if ( !hiddenSeen.has(other.id) && !compat.isIncapacitated(other) && !compat.isDead(other) ) {
+        hiddenSeen.add(other.id);
+        hidden.push({actor: other, tokenDocument: doc, disposition: compat.dispositionTowards(actor, other)});
+      }
+      continue;
+    }
     const disposition = compat.dispositionTowards(actor, other);
     if ( disposition === D.SECRET ) continue;
     const level = compat.tokenLevel(doc);
@@ -74,6 +86,6 @@ export function snapshot(actor) {
     self: tokenDocument, selfToken: token, selfCell,
     selfHealthPct: compat.healthFraction(actor),
     selfLevelId: selfLevel.levelId, selfElevation: selfLevel.elevation,
-    enemies, allies, all
+    enemies, allies, all, hidden
   };
 }
