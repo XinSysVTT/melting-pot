@@ -89,9 +89,10 @@ export function nearestFreeCell(cell, selfDoc, skipDocs = []) {
  * Melee positioning: stand edge-adjacent to the target's footprint. Candidates ring
  * the target at body-radius + own-radius (edges touching); the target itself is not
  * an obstacle, but every other creature is. Must land strictly closer than our
- * current center distance.
+ * current center distance. Threatened cells (avoid) are only used when no safe
+ * candidate exists — engaging beats standing frozen in the open.
  */
-export function engageCell(selfCell, targetCell, selfDoc, targetDoc) {
+export function engageCell(selfCell, targetCell, selfDoc, targetDoc, avoid = null) {
   const g = compat.gridInfo();
   const targetCenter = cellCenter(targetCell, g.size);
   const selfCenter = cellCenter(selfCell, g.size);
@@ -106,7 +107,8 @@ export function engageCell(selfCell, targetCell, selfDoc, targetDoc) {
     .filter(o => !isOccupied(o.cell, selfDoc, [targetDoc]))
     .filter(o => o.dist < (Math.hypot(selfCenter.x - targetCenter.x, selfCenter.y - targetCenter.y) / g.size) - 0.01)
     .sort((a, b) => Math.hypot(a.center.x - selfCenter.x, a.center.y - selfCenter.y) - Math.hypot(b.center.x - selfCenter.x, b.center.y - selfCenter.y));
-  return candidates[0]?.cell ?? null;
+  const safe = avoid ? candidates.filter(o => !avoid(o.cell)) : candidates;
+  return (safe[0] ?? candidates[0])?.cell ?? null;
 }
 
 /**
@@ -131,8 +133,10 @@ export function standCell(selfCell, targetCell, selfDoc, targetDoc = null) {
  * Ranged positioning: hold at the standoff distance from the target's footprint
  * edge, along the target→self line. When already inside the standoff radius the
  * point lands beyond the current position — that is the kite-away behavior.
+ * A threatened landing cell slides to the nearest safe alternative (the
+ * threatened cell itself is the last resort).
  */
-export function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budgetFeet, selfDoc, targetDoc) {
+export function standoffCell(selfCell, targetCell, standoffFeet, size, distance, budgetFeet, selfDoc, targetDoc, avoid = null) {
   const selfCenter = cellCenter(selfCell, size);
   const targetCenter = cellCenter(targetCell, size);
   const feetToPx = size / distance;
@@ -143,14 +147,17 @@ export function standoffCell(selfCell, targetCell, standoffFeet, size, distance,
   // standoff radius, t > 1 lands BEYOND the current position — the kite-away.
   const t = totalPx > 0 ? standoffPx / totalPx : 0;
   const point = lerpPoint(targetCenter, selfCenter, t);
-  return nearestFreeCell(pointToCell(point, size), selfDoc, [targetDoc]);
+  const cell = nearestFreeCell(pointToCell(point, size), selfDoc, [targetDoc]);
+  if ( !cell || !avoid || !avoid(cell) ) return cell;
+  return nearestSafeCell(cell, selfDoc, [targetDoc], avoid) ?? cell;
 }
 
 /**
  * Fleeing: run directly away from the nearest threat for as far as the budget
- * allows, staying inside the scene bounds.
+ * allows, staying inside the scene bounds — and out of any AOE threat region
+ * when a safe flee cell exists.
  */
-export function fleeCell(snap, plan, size, distance, budgetFeet) {
+export function fleeCell(snap, plan, size, distance, budgetFeet, avoid = null) {
   const selfDoc = snap.self;
   const selfCenter = tokenCenter(selfDoc);
   const threatCenter = tokenCenter(plan.target.tokenDocument);
@@ -168,7 +175,17 @@ export function fleeCell(snap, plan, size, distance, budgetFeet) {
     destination.x = Math.min(Math.max(destination.x, bounds.minX + margin), bounds.maxX - margin);
     destination.y = Math.min(Math.max(destination.y, bounds.minY + margin), bounds.maxY - margin);
   }
-  return nearestFreeCell(pointToCell(destination, size), selfDoc);
+  const cell = nearestFreeCell(pointToCell(destination, size), selfDoc);
+  if ( !cell || !avoid || !avoid(cell) ) return cell;
+  return nearestSafeCell(cell, selfDoc, [], avoid) ?? cell;
+}
+
+/** Nearest cell around `cell` that is both free and not feared (avoid). Null
+ *  when the whole ring is hostile territory. */
+function nearestSafeCell(cell, selfDoc, skipDocs, avoid) {
+  return ringAround(cell, 3)
+    .filter(c => !isOccupied(c, selfDoc, skipDocs) && !avoid(c))
+    .sort((a, b) => cellDistance(a, cell) - cellDistance(b, cell))[0] ?? null;
 }
 
 
@@ -178,10 +195,11 @@ export function fleeCell(snap, plan, size, distance, budgetFeet) {
  * around walls and the closest-reachable fallback is wall-aware. Returns the cell
  * the actor should hop to THIS move: at most maxHopCells steps along the path.
  * If the goal is unreachable, returns the closest reachable cell to the goal
- * instead — best effort, so actors still advance.
+ * instead — best effort, so actors still advance. `avoid` marks cells feared
+ * (AOE threats): BFS never crosses them except onto the goal itself.
  * @returns {{cell: {col: number, row: number}|null, reached: boolean}}
  */
-export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc) {
+export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc, avoid = null) {
   const g = compat.gridInfo();
   const stackMates = stackMatesOf(selfDoc, targetDoc);
   const bounds = compat.gridBounds();
@@ -191,6 +209,7 @@ export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc
   const walkable = (cell) => {
     if ( bounds && ((cell.col < 0) || (cell.row < 0) || (cell.col >= maxCols) || (cell.row >= maxRows)) ) return false;
     if ( (cell.col === goalCell.col) && (cell.row === goalCell.row) ) return true; // the goal is always enterable
+    if ( avoid && avoid(cell) ) return false; // feared ground is crossed only at the goal itself
     return !isOccupied(cell, selfDoc, [targetDoc, ...stackMates]);
   };
   const parents = new Map();
@@ -252,6 +271,15 @@ export async function moveTowards(snap, plan, budgetFeet) {
     return {moved: 0, reason: "no-grid"};
   }
 
+  // AOE threat memory (M13): persistent spell regions and hazards are feared —
+  // goal cells slide out of them and long BFS routes path around them. Nothing
+  // freezes: every fallback falls back to the plain (unfeared) behavior.
+  const threats = compat.regionThreats();
+  const avoidThreat = threats.length
+    ? (cell) => compat.pointInRegionThreats(threats, cellCenter(cell, size))
+    : null;
+  if ( avoidThreat ) debug(`movement: ${threats.length} threat region(s) active — avoiding them`);
+
   const selfCenter = tokenCenter(selfDoc);
   const targetCenter = targetDoc ? tokenCenter(targetDoc) : null;
   const selfCell = pointToCell(selfCenter, size);
@@ -309,10 +337,10 @@ export async function moveTowards(snap, plan, budgetFeet) {
     : plan.transition
       ? pointToCell({x: plan.transition.x, y: plan.transition.y}, size)
       : plan.reason === "flee"
-        ? fleeCell(snap, plan, size, distance, budgetFeet)
+        ? fleeCell(snap, plan, size, distance, budgetFeet, avoidThreat)
         : plan.profile.prefersRanged
-          ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self, targetDoc)
-          : engageCell(selfCell, targetCell, snap.self, targetDoc);
+          ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self, targetDoc, avoidThreat)
+          : engageCell(selfCell, targetCell, snap.self, targetDoc, avoidThreat);
 
   if ( !goalCell || sameCell(goalCell, selfCell) ) {
     debug(`movement: no goal (goal=${JSON.stringify(goalCell)}, self=${JSON.stringify(selfCell)}, target=${JSON.stringify(targetCell)})`);
@@ -328,7 +356,8 @@ export async function moveTowards(snap, plan, budgetFeet) {
   const goalDist = Math.hypot(goalCell.col - selfCell.col, goalCell.row - selfCell.row);
   let destinationCell = goalCell;
   if ( (goalDist > maxHopCells) || wallBetween(selfDoc, selfCell, goalCell, size) ) {
-    const step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc);
+    let step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc, avoidThreat);
+    if ( !step.cell && avoidThreat ) step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc); // singed beats frozen
     if ( !step.cell ) {
       debug("movement: no path toward goal (best effort failed)");
       return {moved: 0, reason: "no-path"};

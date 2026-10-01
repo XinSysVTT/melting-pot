@@ -22,6 +22,7 @@ Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melt
 - **Behavior profiles** — Brute, Skirmisher, Artillery, or Guardian, inferred from equipment with a confidence score and its reasons, overridable per actor.
 - **Grudges & persistence** — remembers who hurt it, keeps its target, and spreads the party out instead of dog-piling.
 - **Hunts the unseen** — remembers where a hidden enemy was last seen, walks the memory down, and searches the spot; aware enough combatants act on allies' sightings, and the trail goes cold after a few rounds.
+- **Stays out of the fire** — paths around persistent spell zones and hazard regions, and won't end a move standing in them while any safe cell exists.
 - **Morale** — nerve erodes under fire, from dead allies, and when outnumbered. Wavering combatants hold the line; routed ones run.
 - **Reactions** — strikes enemies who turn their back, and escapes before retreating so it never provokes for free.
 - **Line of sight & reach** — no shooting into houses, no swinging at flyers 50 feet up. Reach is measured edge-to-edge, and vertical distance counts.
@@ -87,7 +88,7 @@ The engine never acts while the game is paused, only runs on the GM client, and 
 
 ## Roadmap
 
-All planned milestones (M1–M10: engagement, morale, spells, conditions, memory, safety, cinematics, bosses, verticality, focus fire) have shipped. A competitive audit against the reference 5e automation module, re-tested against Crucible 0.10.2's actual APIs, sets the next program in [ROADMAP.md](ROADMAP.md): M11–M20 — with M11 (wiring integrity: the damage-attribution pipeline had silently never been hooked up) shipped in 0.16.3 and M12 (hidden-target pursuit through last-known positions) shipped in 0.17.0. Next up: AOE threat memory, summons, taxonomy-driven archetype inference.
+All planned milestones (M1–M10: engagement, morale, spells, conditions, memory, safety, cinematics, bosses, verticality, focus fire) have shipped. A competitive audit against the reference 5e automation module, re-tested against Crucible 0.10.2's actual APIs, sets the next program in [ROADMAP.md](ROADMAP.md): M11–M20 — with M11 (wiring integrity: the damage-attribution pipeline had silently never been hooked up) shipped in 0.16.3, M12 (hidden-target pursuit through last-known positions) in 0.17.0, and M13 (AOE threat memory: pathing around persistent spell zones and hazards) in 0.18.0. Next up: summons, taxonomy-driven archetype inference, group automation.
 
 ## Development
 

@@ -121,6 +121,12 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Shared sightings: an ally's report is usable with passive awareness ≥ 12 — the same gate the system's own stealth loop sorts observers by (`compat.awarenessPassive`); own sightings are free. Entries expire after 3 rounds without re-sighting; dead/incapacitated presences are never hunted; wavering and exposed combatants hold ground instead.
 - ⏳ Cross-level pursuit (a sighting on another level waits for now) and detection-mode differentiation (thermal vision, echolocation, blindsight nuance).
 
+### M13 — AOE threat memory ✅ shipped in 0.18.0
+- ✅ Threat attribution: scene regions are feared when a combatant's ActiveEffect references them (`system.regions` — Crucible keeps spell regions alive only while that effect lasts, so the threat expires with the spell naturally) or when they carry a `crucible.hazard` behavior (GM hazards). Decorative regions are ignored (`compat.regionThreats`).
+- ✅ Shape awareness: rectangle, circle, ellipse, and polygon shapes are point-tested per cell; unknown shapes fail open. The 5e reference keeps a 2-round template memory because 5e templates are instantaneous — Crucible's persistent regions make the region's own lifetime the correct expiry, so no separate memory clock is needed.
+- ✅ Movement integration: goal cells slide out of threatened ground (engagement, standoff, and flee candidates prefer safe cells, falling back to the threatened one only when nothing else exists), and long BFS routes path around threatened bands — with a "singed beats frozen" failsafe that walks the plain path when no safe route exists.
+- ⏳ Decision-level threat use (choosing attacks or targets *because* of a hazard zone) and threat memory that outlives a vanished region.
+
 ## Competitive gap audit (vs `5e-npc-combat-automation` v1.0.0 — verified 2026-10)
 
 The reference module ships ~25.1k lines (39 files) against Melting Pot's ~3.6k. The core loop is at parity — full turns, grudge-weighted targeting, morale with routing, behavior profiles, reactive strikes, elevation + level transitions, focus fire, undo, lethal-blow guard, speech bubbles, debrief, AI trace. This audit is the verified remainder. Crucibly, the feasibility column below **supersedes the "blocked on system APIs" notes in the older table and milestone deferrals**: re-testing the Crucible 0.10.2 source shows most of them are buildable now.
@@ -130,7 +136,7 @@ The reference module ships ~25.1k lines (39 files) against Melting Pot's ~3.6k. 
 | Reference capability (file in the 5e module) | Melting Pot | Notes |
 |---|---|---|
 | Hidden-target pursuit: shared last-known positions, witnesses "shout" sightings, 3-round expiry, re-sighting refresh (`movement.js:2014`) | ✅ | 0.17.0 — last-known store in the combat memory, pursuit + `search`, ally reports gated on passive awareness, 3-round expiry; cross-level pursuit deferred |
-| AOE threat memory: placed templates leave 2-round danger zones NPCs path around (`movement.js:910`) | ❌ | |
+| AOE threat memory: placed templates leave 2-round danger zones NPCs path around (`movement.js:910`) | ✅ | 0.18.0 — persistent spell regions + hazard regions are feared; goals slide out and BFS paths around (region lifetime is the natural expiry) |
 | Cognitive profiles: INT/WIS tiers drive reroute chance, pathing quality, retreat sensitivity, movement imperfection (`behavior.js:61`, `movement.js:1441`) | ❌ | Every combatant paths perfectly |
 | 29 archetypes + statblock-feature inference with confidence and "why" (`archetypes.js`, `ai-inference.js`) | 🟡 | 4 profiles, equipment-only inference |
 | Spell AI depth: 11 categories, concentration management, upcasting checks, anti-repeat variety, per-archetype slot conservation, blast-shape origin search (`spell-ai.js`) | 🟡 | Heal/buff/region-cluster rules only |
@@ -163,7 +169,7 @@ The first three are the ones players feel at the table:
 
 - **M11 — Wiring integrity** (shipped 0.16.3): wire the attribution dispatcher's registrar into `main.js` (it had never been invoked — damage-driven morale, grudges, and the debrief ledger were silently dead), make the `Dialogue Frequency` setting live, add a static wiring-guard test.
 - **M12 — Hidden-target pursuit** (shipped 0.17.0): track a last-seen cell when a target breaks LOS or hides, pursue it, `search` on arrival, share sightings between allies (awareness-gated), expire after a few rounds. The biggest single behavioral gap.
-- **M13 — AOE threat memory**: read region effects + origin attribution, mark threat cells for ~2 rounds, path around them.
+- **M13 — AOE threat memory** (shipped 0.18.0): read region effects + origin attribution, path around threat cells for as long as the region persists.
 - **M14 — Summons**: execute the classified `summon` spell path; summoned combatants are ordinary combatants the next time perception runs (optionally auto-opt-in minion-rank summons).
 - **M15 — Taxonomy-driven archetype inference**: read taxonomy/archetype/talents/threat rank into profile inference for richer confidence + "why this profile" lines.
 - **M16 — Group automation**: expand group combatants into members and automate each member.
@@ -172,7 +178,7 @@ The first three are the ones players feel at the table:
 - **M19 — Reaction table + condition behaviors**: counterspell/intercept/interpose via Crucible's hooks (GM-toggled); grappled tries escape, blinded closes or holds, unaware grants ambush posture.
 - **M20 — GM tooling pack**: tabbed settings app, undo v2 (effects + pools), spotlight turn card, per-NPC target priority/blacklist, configurable trace buffer + post-to-chat summary, first-run welcome.
 
-### Live-QA checklist (after M11–M12)
+### Live-QA checklist (after M11–M13)
 
 - Wound an automated combatant → its nerve drops (the trace row shows the morale event).
 - Its attacker gains grudge weight — subsequent target selection prefers them.
@@ -181,6 +187,7 @@ The first three are the ones players feel at the table:
 - Sneak a hostile token (hide) mid-combat → the automated hunter walks to where it was last seen, searches, and announces "Hunting for …".
 - The hidden token stays hidden while its spot is searched → the hunter searches once per turn, then defends; after 3 rounds the trail goes cold.
 - A second automated combatant with low awareness does not join the hunt unless it saw the target itself; focus-firing the hidden token sends everyone (within the same level) to its last-known position.
+- Drop a persistent area spell (or a hazard region) between an automated combatant and its target → the approach path bends around the zone; when the spell's effect expires, the zone is walked through again.
 
 
 ## Review fixes (0.8.x)
@@ -193,7 +200,7 @@ The 0.8.x fix that created the attribution dispatcher never wired its registrar 
 
 ## Testing & development
 
-- `npm test` runs 174 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, condition behaviors, the attribution dispatcher, the dialogue gate, hidden-target pursuit, and the entry-point wiring guard — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
+- `npm test` runs 188 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, condition behaviors, the attribution dispatcher, the dialogue gate, hidden-target pursuit, AOE threat regions, and the entry-point wiring guard — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
 - The suite is the regression net for tuning changes and refactors; the BehaviorContext refactor (0.8.0) was performed under it.
 - Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene, and the sheet-tab DOM injection (needs a live Crucible sheet). These are covered by manual browser testing instead.
 

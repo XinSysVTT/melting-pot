@@ -197,6 +197,96 @@ export function moveBlocked(tokenDocument, pointA, pointB) {
 }
 
 /* -------------------------------------------- */
+/*  Regions & AOE threats                       */
+/* -------------------------------------------- */
+
+/** Actors present on the scene (combatants first, then token actors), deduplicated. */
+function sceneActors() {
+  const seen = new Set();
+  const out = [];
+  const push = (a) => { if ( a && !seen.has(a.id) ) { seen.add(a.id); out.push(a); } };
+  for ( const c of game.combat?.combatants ?? [] ) push(c.actor);
+  for ( const p of canvas.tokens?.placeables ?? [] ) push(p.document?.actor ?? p.actor);
+  return out;
+}
+
+/**
+ * Scene regions that are dangerous to stand in. Two sources count:
+ *  - persistent spell regions: an ActiveEffect on a scene actor references the
+ *    region via `system.regions` — Crucible keeps such a region alive only while
+ *    that effect lasts, so the threat naturally expires when the spell ends;
+ *  - hazard regions: any `crucible.hazard` behavior (GM-placed hazards).
+ * Decorative regions (no spell reference, no hazard behavior) are ignored.
+ * @returns {Array<{uuid: string, name: string, shapes: object[], sources: string[]}>}
+ */
+export function regionThreats() {
+  const regions = canvas.scene?.regions ?? [];
+  if ( !regions?.length ) return [];
+  const spellRefs = new Map(); // region uuid → effect labels
+  for ( const actor of sceneActors() ) {
+    for ( const effect of actor?.effects ?? [] ) {
+      for ( const uuid of (effect?.system?.regions ?? []) ) {
+        const key = String(uuid);
+        const label = `${effect.name ?? "region effect"} (${actor.name})`;
+        spellRefs.set(key, [...(spellRefs.get(key) ?? []), label]);
+      }
+    }
+  }
+  const threats = [];
+  for ( const region of regions ) {
+    const shapes = region.shapes ?? [];
+    if ( !shapes.length ) continue;
+    const sources = [...(spellRefs.get(String(region.uuid)) ?? [])];
+    for ( const behavior of region.behaviors ?? [] ) {
+      if ( behavior?.type === "crucible.hazard" ) sources.push(behavior.name ?? "hazard");
+    }
+    if ( sources.length ) threats.push({uuid: region.uuid, name: region.name ?? "", shapes, sources});
+  }
+  return threats;
+}
+
+/** Is a pixel point inside any of the given threat regions' shapes? */
+export function pointInRegionThreats(threats, point) {
+  if ( !threats?.length || !point ) return false;
+  return threats.some(t => (t.shapes ?? []).some(s => pointInRegionShape(s, point)));
+}
+
+/** Point-in-shape for Foundry region shape documents (rectangle, circle,
+ *  ellipse, polygon). Unknown shapes fail open — not feared. */
+export function pointInRegionShape(shape, point) {
+  const d = shape?.data ?? {};
+  const {x, y} = point;
+  switch ( shape?.type ) {
+    case "rectangle":
+      return (x >= d.x) && (x <= d.x + (d.width ?? 0)) && (y >= d.y) && (y <= d.y + (d.height ?? 0));
+    case "circle":
+      return Number.isFinite(d.radius) && (Math.hypot(x - d.x, y - d.y) <= d.radius);
+    case "ellipse": {
+      const rx = d.radiusX ?? d.radius, ry = d.radiusY ?? d.radius;
+      if ( !rx || !ry ) return false;
+      const nx = (x - d.x) / rx, ny = (y - d.y) / ry;
+      return (nx * nx + ny * ny) <= 1;
+    }
+    case "polygon":
+      return pointInPolygon(d.points ?? [], point);
+    default:
+      return false;
+  }
+}
+
+/** Ray-casting point-in-polygon; points are a flat [x1,y1,x2,y2,…] array. */
+function pointInPolygon(points, {x, y}) {
+  const flat = points.flat?.() ?? points;
+  if ( flat.length < 6 ) return false;
+  let inside = false;
+  for ( let i = 0, j = flat.length - 2; i < flat.length; j = i, i += 2 ) {
+    const xi = flat[i], yi = flat[i + 1], xj = flat[j], yj = flat[j + 1];
+    if ( ((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ) inside = !inside;
+  }
+  return inside;
+}
+
+/* -------------------------------------------- */
 /*  Actions                                     */
 /* -------------------------------------------- */
 
