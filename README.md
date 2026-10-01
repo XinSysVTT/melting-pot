@@ -86,7 +86,7 @@ The engine never acts while the game is paused, only runs on the GM client, and 
 
 ## Roadmap
 
-All planned milestones (M1–M10: engagement, morale, spells, conditions, memory, safety, cinematics, bosses, verticality, focus fire) have shipped. Still open, with reasons, in [ROADMAP.md](ROADMAP.md): summon spells and hidden-target memory are blocked on Crucible APIs, multi-step talent combos and elevation tactics are next candidates.
+All planned milestones (M1–M10: engagement, morale, spells, conditions, memory, safety, cinematics, bosses, verticality, focus fire) have shipped. A competitive audit against the reference 5e automation module, re-tested against Crucible 0.10.2's actual APIs, sets the next program in [ROADMAP.md](ROADMAP.md): M11–M20 — hidden-target pursuit, AOE threat memory, summons, taxonomy-driven archetype inference, group automation, cognitive profiles, and a GM tooling pack — with M11 (wiring integrity: the damage-attribution pipeline had silently never been hooked up) shipped in 0.16.3.
 
 ## Development
 

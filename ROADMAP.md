@@ -1,8 +1,8 @@
 # Melting Pot — Roadmap
 
-Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-combat-automation`, ~22.5k lines), mapped onto Crucible's rules instead of copied. This document states what exists today, what the reference module does, and the milestone plan.
+Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-combat-automation` v1.0.0, ~25.1k lines), mapped onto Crucible's rules instead of copied. This document states what exists today, what the reference module does, and the milestone plan.
 
-## What Melting Pot does today (v0.10.x, ~2.9k lines)
+## What Melting Pot does today (v0.16.x, ~3.6k lines / ~5.6k tracked)
 
 - **Turn engine** — combat hook triggers (`combatStart`/`combatRound`/`combatTurnChange`) serialized through one promise chain; duplicate-turn locks; per-turn hard timeout; optional auto-pause on error; pacing delay between actions plus walk-time pause after movement.
 - **Opt-in model** — world master switch + per-actor `flags.melting-pot.auto`; skips combatants while an owning player is actively connected; GM-client only.
@@ -15,6 +15,8 @@ Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-comb
 - **Personality** — damage-aware attack ranking and a per-actor 0–100 aggression dial scaling finish-hunger, chase distance, and defend bias.
 - **Safety** — "action spent no AP → abort turn" guard; per-turn timeout; lethal-blow guard with reserve-pool death semantics; turn snapshot + undo; GM-only.
 - **Cinematics & observability** — speech-bubble combat lines with anti-spam, turn announcements, post-combat debrief whisper; public API (`setAutomationActive`, `forceAutomateTurn`, `undoBlock`, `trace.{summary,last,download}`).
+- **Verticality (M9)** — level/elevation perception, 3D ranged range and melee gating, stair-seeking across levels, elevation-tracking approach moves.
+- **GM focus fire (M10)** — encounter-scoped priority designation that overrides scoring and disposition, with all physical rules intact.
 - **Execution** — `actor.useAction(id, {dialog: false})` with `usage.forcedTargets` injection; confirms the action's chat message (Crucible applies costs on confirmation); rejection-aware (e.g. "requires 2 free hands" → try next best).
 - **Safety** — "action spent no AP → abort turn" guard; timeout; GM-only.
 - **UI** — robot button on token controls → GM panel (master switch, debug, per-actor opt-in, profile override); the same per-actor controls also live on a "Melting Pot" tab injected into each actor sheet.
@@ -108,13 +110,76 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Physical rules still apply to a focused target: LOS, levels, and reach gate the attacks; "as needed" means the AI paths to it (stairs included) rather than shooting through walls.
 - ✅ Cleared via the same controls, automatically when the target goes down, or with the combat itself. Public API: setFocus(tokenId)/clearFocus().
 
+## Competitive gap audit (vs `5e-npc-combat-automation` v1.0.0 — verified 2026-10)
+
+The reference module ships ~25.1k lines (39 files) against Melting Pot's ~3.6k. The core loop is at parity — full turns, grudge-weighted targeting, morale with routing, behavior profiles, reactive strikes, elevation + level transitions, focus fire, undo, lethal-blow guard, speech bubbles, debrief, AI trace. This audit is the verified remainder. Crucibly, the feasibility column below **supersedes the "blocked on system APIs" notes in the older table and milestone deferrals**: re-testing the Crucible 0.10.2 source shows most of them are buildable now.
+
+### Capability matrix
+
+| Reference capability (file in the 5e module) | Melting Pot | Notes |
+|---|---|---|
+| Hidden-target pursuit: shared last-known positions, witnesses "shout" sightings, 3-round expiry, re-sighting refresh (`movement.js:2014`) | ❌ | Perception excludes hidden tokens outright |
+| AOE threat memory: placed templates leave 2-round danger zones NPCs path around (`movement.js:910`) | ❌ | |
+| Cognitive profiles: INT/WIS tiers drive reroute chance, pathing quality, retreat sensitivity, movement imperfection (`behavior.js:61`, `movement.js:1441`) | ❌ | Every combatant paths perfectly |
+| 29 archetypes + statblock-feature inference with confidence and "why" (`archetypes.js`, `ai-inference.js`) | 🟡 | 4 profiles, equipment-only inference |
+| Spell AI depth: 11 categories, concentration management, upcasting checks, anti-repeat variety, per-archetype slot conservation, blast-shape origin search (`spell-ai.js`) | 🟡 | Heal/buff/region-cluster rules only |
+| Reaction table: Shield, Counterspell, Parry, Cutting Words… with a one-per-round tracker (`automation.js:163`) | 🟡 | `reactiveStrike` on disengage only |
+| Condition vocabulary: grappled, blinded, Command, Dominate, Haste/Slow, Sanctuary, silence (`conditions.js`, `effects.js`) | 🟡 | Crucible's own statuses flow through AP math; prone/exposed handled |
+| Behaviors compete by score: attack / retreat / reposition / disengage / hold (`behavior.js:245`) | 🟡 | Fixed ordered pipeline in `decision.js` |
+| Movement: flanking destinations, scoot-to-cover after shooting, doors, difficult terrain, dash, disengage-vs-eat-the-OA (`movement.js`) | 🟡 | Kiting / standoff / escape exist; no cover, doors, or terrain |
+| Undo incl. spell slots, item charges, effect diff (`snapshot.js`) | 🟡 | Positions + resource pools |
+| Tabbed settings app, 60+ settings in 8 tabs (`settings.js`, `settings-ui.js`) | 🟡 | 15 flat settings + panel |
+| Cinematic spotlight turn card with camera pan, intent narration, language barriers, INT-gated speech, GM-authored dialogue journals (`spotlight.js`, `dialogue-*.js`, `narrate.js`) | ❌ | Bubbles + intent announcements + debrief only |
+| Legendary actions with pause-and-continue; lair actions (`legendary.js`, `lair.js`) | ➖ | No Crucible equivalent — boss rank = big AP pool + heroism |
+| Per-NPC target priority / never-target blacklist | ❌ | |
+| First-run welcome + per-version release notes (`welcome.js`) | ❌ | |
+
+### Crucible 0.10.2 feasibility (re-tested 2026-10)
+
+Unblocked — the system now ships what these need:
+
+- **Summons** — `conjure`/`create` gestures tag actions `"summon"` with `usage.summons` (`module/hooks/spellcraft.mjs:232`); the action's `confirm()` imports the compendium actor, spawns the token, and auto-enrolls it in combat (`module/const/action.mjs:588`). Melting Pot's dormant `summon` classification can simply execute.
+- **Detection & stealth** — `token.canDetect(target, {modes})` / `filterDetected` (`module/canvas/token.mjs:93`), and hide/sneak/search actions that stamp concealment DCs (`module/hooks/action.mjs:1403`). Unblocks last-known-position pursuit.
+- **AOE attribution** — actions create regions referenced by ActiveEffects (`module/models/action.mjs:1423`); the effect's `origin` carries the caster. Unblocks AOE threat memory for spell zones (GM-placed hazard regions attribute to a transient "Environment" actor — treat those as always-feared).
+- **Taxonomy inference** — adversaries carry `details.archetype` / `details.taxonomy` (`module/models/actor-adversary.mjs:40`), with 39 taxonomy items, 88 adversary talents, and minion/normal/elite/boss threat ranks all machine-readable.
+- **Groups** — `CrucibleActor.expandGroups`, `group.getOnlineActors()`, and per-member `useAction` proven in-system (`module/models/actor-group.mjs:520`). Member-level automation is feasible.
+
+Still absent in-system: mechanical cover (approximate with visibility + engagement), legendary/lair actions, formal combo chains, mounted combat, rituals. Square grid remains a hard assumption (microgrid).
+
+### Milestones M11–M20
+
+The first three are the ones players feel at the table:
+
+- **M11 — Wiring integrity** (shipped 0.16.3): wire the attribution dispatcher's registrar into `main.js` (it had never been invoked — damage-driven morale, grudges, and the debrief ledger were silently dead), make the `Dialogue Frequency` setting live, add a static wiring-guard test.
+- **M12 — Hidden-target pursuit**: track a last-seen cell when a target breaks LOS or hides, pursue it, `search` on arrival, share sightings between allies (awareness-gated), expire after a few rounds. The biggest single behavioral gap.
+- **M13 — AOE threat memory**: read region effects + origin attribution, mark threat cells for ~2 rounds, path around them.
+- **M14 — Summons**: execute the classified `summon` spell path; summoned combatants are ordinary combatants the next time perception runs (optionally auto-opt-in minion-rank summons).
+- **M15 — Taxonomy-driven archetype inference**: read taxonomy/archetype/talents/threat rank into profile inference for richer confidence + "why this profile" lines.
+- **M16 — Group automation**: expand group combatants into members and automate each member.
+- **M17 — Behavior scoring + cognitive profiles**: refactor `decision.js` toward competing scored behaviors (attack / retreat / reposition / disengage / hold); map taxonomy + characteristics onto pathfinding quality, reroute chance, retreat sensitivity, and movement imperfection.
+- **M18 — Movement tactics pack**: flanking destinations, post-attack repositioning to break line of sight (cover proxy), door opening.
+- **M19 — Reaction table + condition behaviors**: counterspell/intercept/interpose via Crucible's hooks (GM-toggled); grappled tries escape, blinded closes or holds, unaware grants ambush posture.
+- **M20 — GM tooling pack**: tabbed settings app, undo v2 (effects + pools), spotlight turn card, per-NPC target priority/blacklist, configurable trace buffer + post-to-chat summary, first-run welcome.
+
+### Live-QA checklist (after M11)
+
+- Wound an automated combatant → its nerve drops (the trace row shows the morale event).
+- Its attacker gains grudge weight — subsequent target selection prefers them.
+- End a combat → the debrief whisper lists a damage MVP.
+- Drag Dialogue Frequency 0 → 100 → chatter rate scales accordingly.
+
+
 ## Review fixes (0.8.x)
 
 An external code review (post-0.8.0) found and this release fixed: a ReferenceError in the turn loop ('getMemory(combat)' referencing an out-of-scope binding — regressed in the 0.8.0 refactor and missed because engine.js has no unit coverage), a NaN morale path that persisted corrupted flags, duplicate setting registration, a destructive shared attribution baseline that starved grudge/debrief tracking, the lethal-blow guard checking the attack roll instead of the resolved damage record, token x/y treated as center when it is the top-left corner (verified live), and several smaller items. The attribution pipeline is now a single dispatcher with registered consumers.
 
+## Wiring fix (0.16.3)
+
+The 0.8.x fix that created the attribution dispatcher never wired its registrar into `main.js` — `registerAttributionHooks()` existed and had consumers, but nothing ever called it, so every release since has silently run without damage-driven morale, grudge-weighted targeting, or the debrief damage ledger (verified against `e50a0ac`: the regression shipped with the fix that was meant to end attribution bugs). Also fixed here: the `Dialogue Frequency` setting was registered but never read — `say()` gated on hardcoded per-context rolls; it now multiplies the per-context chance (default raised to 100 so out-of-the-box chatter is unchanged). New coverage: `tests/attribution.test.mjs` (baselines, single dispatch, reserve pools, attacker attribution) and `tests/wiring.test.mjs`, a static guard asserting every registrar `main.js` imports is actually invoked — the whole "registered-but-never-called" class is now a test failure.
+
 ## Testing & development
 
-- `npm test` runs 130 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, and condition behaviors — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
+- `npm test` runs 160 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, condition behaviors, the attribution dispatcher, the dialogue gate, and the entry-point wiring guard — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
 - The suite is the regression net for tuning changes and refactors; the BehaviorContext refactor (0.8.0) was performed under it.
 - Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene, and the sheet-tab DOM injection (needs a live Crucible sheet). These are covered by manual browser testing instead.
 

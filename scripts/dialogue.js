@@ -26,12 +26,16 @@ export function newTurn() {
   saidThisTurn.clear();
 }
 
-/** Make a token speak if dialogue is enabled, the dice agree, and it hasn't spoken. */
+/**
+ * Make a token speak if dialogue is enabled, the dice agree, and it hasn't spoken.
+ * The master Dialogue Frequency setting scales each context's own likelihood —
+ * a roll of 0.6 at frequency 100 speaks 60% of the time, at 50 only 30%.
+ */
 export function say(tokenDocument, context, roll = 1.0) {
   try {
     if ( !getSetting(SETTINGS.DIALOGUE) ) return;
     if ( saidThisTurn.has(tokenDocument?.id) ) return;
-    if ( Math.random() > roll ) return;
+    if ( Math.random() > roll * frequency() ) return;
     const lines = PHRASES[context];
     if ( !lines?.length ) return;
     const placeable = tokenDocument?.object ?? tokenDocument;
@@ -61,8 +65,8 @@ export function announce(tokenDocument, text) {
   }
 }
 
-/** Frequency as a 0-1 roll threshold. */
+/** Master frequency as a 0–1 multiplier over each context's roll. */
 export function frequency() {
   const v = getSetting(SETTINGS.DIALOGUE_FREQ);
-  return Number.isFinite(v) ? Math.min(Math.max(v, 0), 100) / 100 : 0.25;
+  return Number.isFinite(v) ? Math.min(Math.max(v, 0), 100) / 100 : 1.0;
 }

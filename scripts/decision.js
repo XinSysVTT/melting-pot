@@ -57,7 +57,6 @@ function buildBehaviorContext(actor, snap, ctx) {
   const ap = compat.actionPoints(actor).value;
   const registryActions = Object.values(compat.actions(actor) ?? {});
   const spells = compat.spellActions(actor);
-  void registryActions;
   return {
     actor,
     snap,

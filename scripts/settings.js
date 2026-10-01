@@ -128,11 +128,11 @@ export function registerSettings() {
 
   game.settings.register(MODULE_ID, SETTINGS.DIALOGUE_FREQ, {
     name: "Dialogue Frequency",
-    hint: "Chance (%) that an eligible moment produces a line.",
+    hint: "Master frequency (%) scaling how often eligible moments produce a line — 100 keeps each context's own chance, lower values make everyone quieter.",
     scope: "world",
     config: false,
     type: Number,
-    default: 25,
+    default: 100,
     range: {min: 0, max: 100, step: 5}
   });
 

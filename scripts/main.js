@@ -7,6 +7,7 @@ import {MODULE_ID, SETTINGS} from "./settings.js";
 import {registerSettings, setSetting, getSetting} from "./settings.js";
 import {registerEngineHooks, forceAutomateCurrentTurn} from "./engine.js";
 import {registerReactionHooks} from "./reaction.js";
+import {registerAttributionHooks} from "./attribution.js";
 import {registerMoraleHooks} from "./morale.js";
 import {registerMemoryHooks} from "./memory.js";
 import {restoreBlockState} from "./snapshot.js";
@@ -21,6 +22,7 @@ import {log, warn} from "./logger.js";
 
 Hooks.once("init", () => {
   registerSettings();
+  registerAttributionHooks();
   registerEngineHooks();
   registerReactionHooks();
   registerMoraleHooks();

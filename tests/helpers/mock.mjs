@@ -51,7 +51,7 @@ const settingDefaults = {
   "melting-pot.actionCap": 10,
   "melting-pot.lethalGuard": true,
   "melting-pot.dialogue": true,
-  "melting-pot.dialogueFreq": 0,
+  "melting-pot.dialogueFreq": 100,
   "melting-pot.debrief": true,
   "melting-pot.debug": false
 };
