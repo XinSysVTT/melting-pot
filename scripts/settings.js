@@ -18,6 +18,8 @@ export const SETTINGS = {
   AUTOCYCLE: "autocycle",
   DIALOGUE: "dialogue",
   DIALOGUE_FREQ: "dialogueFreq",
+  SUMMONS: "summons",
+  TRACE_BUFFER: "traceBuffer",
   HIDDEN_PURSUIT: "hiddenPursuit",
   DEBRIEF: "debrief",
   DEBUG: "debug"
@@ -144,6 +146,25 @@ export function registerSettings() {
     config: false, // toggled from the control panel
     type: Boolean,
     default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.SUMMONS, {
+    name: "Summon Spells",
+    hint: "Opted-in combatants cast their summon-classified spells; the system's own summoning workflow spawns and enrolls the creatures.",
+    scope: "world",
+    config: false, // exposed through the control panel
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.TRACE_BUFFER, {
+    name: "AI Trace Buffer (turns)",
+    hint: "How many recent automated turns the decision trace keeps in memory.",
+    scope: "world",
+    config: true,
+    type: Number,
+    default: 200,
+    range: {min: 50, max: 2000, step: 50}
   });
 
   game.settings.register(MODULE_ID, SETTINGS.DEBRIEF, {

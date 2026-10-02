@@ -4,7 +4,7 @@ import {test, describe} from "node:test";
 import assert from "node:assert/strict";
 import {makeActor, makeSpell, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 
-import {isAffordable, attackRangeFeet, spellKind, healthFraction, isAttackAction, dispositionTowards, moveTokenTo, edgeDistanceFeet} from "../scripts/compat.js";
+import {isAffordable, attackRangeFeet, spellKind, healthFraction, isAttackAction, dispositionTowards, moveTokenTo, edgeDistanceFeet, taxonomyOf, actorTalents, threatRank, groupMembers} from "../scripts/compat.js";
 
 describe("compat: affordability", () => {
   test("checks action, focus and heroism pools", () => {
@@ -156,5 +156,51 @@ describe("compat: elevation waypoints", () => {
     await moveTokenTo(doc, 100, 60);
     assert.deepEqual(received, { x: 90, y: 50 });
     assert.equal("elevation" in received, false);
+  });
+});
+
+describe("compat: taxonomy, talents & groups (pre-staged seams)", () => {
+  test("taxonomyOf returns the embedded taxonomy data, null when absent", () => {
+    const wild = makeActor({name: "Wolf"});
+    wild.system.details = {taxonomy: {name: "Beast", category: "beast"}};
+    assert.deepEqual(taxonomyOf(wild), {name: "Beast", category: "beast"});
+    const bare = makeActor({name: "Bare"});
+    assert.equal(taxonomyOf(bare), null);
+  });
+
+  test("actorTalents lists talent item names", () => {
+    const actor = makeActor({name: "Winged"});
+    actor.items.push({type: "talent", name: "Flight", id: "t1"});
+    actor.items.push({type: "weapon", name: "Claw", id: "w1"});
+    assert.deepEqual(actorTalents(actor), ["Flight"]);
+    assert.deepEqual(actorTalents(makeActor({name: "Plain"})), []);
+  });
+
+  test("threatRank reads the advancement rank, defaulting to normal", () => {
+    assert.equal(threatRank(makeActor({rank: "boss"})), "boss");
+    assert.equal(threatRank(makeActor({})), "normal");
+    assert.equal(threatRank(null), "normal");
+  });
+
+  test("groupMembers resolves the prepared member set", () => {
+    const memberA = makeActor({name: "Member A"});
+    const memberB = makeActor({name: "Member B"});
+    const group = makeActor({name: "Gang", type: "group"});
+    group.system.actors = new Set([memberA, memberB]);
+    group.system.members = [{actorId: memberA.id}, {actorId: memberB.id}];
+    assert.deepEqual(groupMembers(group), [memberA, memberB]);
+  });
+
+  test("groupMembers falls back to resolving member ids", () => {
+    const member = makeActor({name: "Solo"});
+    const group = makeActor({name: "Duo", type: "group"});
+    delete group.system.actors;
+    group.system.members = [{actorId: member.id}, {actorId: "missing"}];
+    game.actors = {get: (id) => (id === member.id ? member : null)};
+    assert.deepEqual(groupMembers(group), [member]);
+  });
+
+  test("groupMembers is null for non-group actors", () => {
+    assert.equal(groupMembers(makeActor({name: "Lone"})), null);
   });
 });

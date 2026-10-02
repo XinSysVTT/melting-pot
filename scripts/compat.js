@@ -287,6 +287,45 @@ function pointInPolygon(points, {x, y}) {
 }
 
 /* -------------------------------------------- */
+/*  Taxonomy, talents & groups                  */
+/* -------------------------------------------- */
+
+/**
+ * The adversary's embedded taxonomy data — the system's own details schema embeds
+ * the taxonomy item's schema (name, category, talents, resistances, movement…).
+ * Null for actors without one (heroes, sparse mocks).
+ */
+export function taxonomyOf(actor) {
+  return actor?.system?.details?.taxonomy ?? null;
+}
+
+/** Names of the actor's talent items (adversary talents: Flight, Swarm, …). */
+export function actorTalents(actor) {
+  return (actor?.items ?? [])
+    .filter(i => i?.type === "talent")
+    .map(i => i.name);
+}
+
+/** The actor's threat rank: minion / normal / elite / boss. */
+export function threatRank(actor) {
+  return actor?.system?.advancement?.rank ?? "normal";
+}
+
+/**
+ * Member actors of a group actor, or null when the actor is not a group.
+ * Prefers the system's prepared member set (`system.actors`), falling back to
+ * resolving `system.members` ids through the actor directory.
+ */
+export function groupMembers(actor) {
+  if ( actor?.type !== "group" ) return null;
+  const prepared = actor?.system?.actors;
+  if ( prepared instanceof Set ) return [...prepared].filter(Boolean);
+  if ( Array.isArray(prepared) ) return prepared.filter(Boolean);
+  const ids = (actor?.system?.members ?? []).map(m => m?.actorId).filter(Boolean);
+  return ids.map(id => game.actors.get(id)).filter(Boolean);
+}
+
+/* -------------------------------------------- */
 /*  Actions                                     */
 /* -------------------------------------------- */
 

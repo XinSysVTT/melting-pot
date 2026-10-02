@@ -52,6 +52,8 @@ const settingDefaults = {
   "melting-pot.lethalGuard": true,
   "melting-pot.dialogue": true,
   "melting-pot.dialogueFreq": 100,
+  "melting-pot.summons": true,
+  "melting-pot.traceBuffer": 200,
   "melting-pot.hiddenPursuit": true,
   "melting-pot.debrief": true,
   "melting-pot.debug": false
