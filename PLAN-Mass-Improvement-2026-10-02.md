@@ -1,7 +1,7 @@
 # Mass Improvement Day — 2026-10-02 (M14–M20 parallel push)
 
 **Baseline:** v0.18.0 (`200383f`), 188 unit tests green, clean tree, competitive-gap audit current in ROADMAP.md.
-**Mission:** close as much of M14–M20 as one day allows, running parallel agents wherever the file graph allows. This file is the orchestrator's runbook — tick the checkboxes as phases complete, delete the file (or fold it into ROADMAP.md) when the day is done.
+**Mission:** close as much of M14–M20 as one day allows, running parallel agents wherever the file graph allows — and review-harden everything with a multi-agent review swarm (five specialized read-only reviewers after the first merges, plus a final acceptance reviewer on the day's complete diff). ~15 agent runs across the day. This file is the orchestrator's runbook — tick the checkboxes as phases complete, delete the file (or fold it into ROADMAP.md) when the day is done.
 
 ## Ground rules (every agent)
 
@@ -10,6 +10,7 @@
 3. **Definition of done (per agent):** `npm test` fully green including its new tests; no TODO/FIXME left behind; a report back with files touched, tests added, and any deviations from the brief.
 4. **Orchestrator merges sequentially** (A → B → C → D), re-running the suite after each merge, committing per milestone (this repo keeps one commit per version).
 5. **Blocked ≠ silent:** if a system API or content gap blocks a brief item, report it and ship the rest — never fake it. Known example: `search` sits in `decision.js` UNSUPPORTED and hidden-pursuit invokes it deliberately; follow that pattern for any deliberate exception.
+6. **Reviewers are read-only.** They never edit; they return findings. A finding is only real with `file:line` evidence and a verified claim (open the cited code before reporting — no pattern-matched suspicions).
 
 ## File-ownership conflict map
 
@@ -23,6 +24,8 @@
 | `scripts/ui.js`, `templates/`, `styles/` | D | — | — |
 | `scripts/snapshot.js`, `scripts/trace.js` | D | — | — |
 | `scripts/compat.js`, `scripts/settings.js`, `scripts/main.js` | **nobody** (pre-staged Phase 0) | **nobody** | **nobody** (orchestrator only) |
+
+Reviewers (R1–R5, R6) are read-only and exempt from the ownership map — they read everything. Fix-wave agents get *temporary* ownership assigned by the orchestrator at triage (Phase 3), under the same rule: one agent per file.
 
 ## Phase 0 — orchestrator (≈15 min)
 
@@ -62,25 +65,50 @@
 ### Phase 1 exit (orchestrator)
 - [ ] Merge A → B → C → D, suite green after each; commits: `Summons: light up the dormant summon-spell path (v0.19.0)`, `Taxonomy-driven archetype inference (v0.20.0)`, `Group member-level automation (v0.21.0)`, `GM tooling pack slice 1: settings tabs, undo v2, welcome (v0.22.0)`.
 
-## Phase 2 — engine characterization (one agent, before the refactor)
+## Phase 2 — Review swarm (5 read-only reviewers, parallel)
+
+Fresh eyes find what builders miss — this repo's own history proves it: the attribution dispatcher P0 shipped past its author in the 0.8.x "review fixes" commit, and the dead Dialogue Frequency setting rode along for nine versions. The swarm runs on the merged Phase 1 tree (v0.18.0 + M14–M16) while the code is fresh. All reviewers are **read-only** (Explore agents, no edits) with **distinct lenses** so they don't duplicate sweeps, and they return findings in a fixed format:
+
+> `[P0|P1|P2] file:line — issue — evidence — suggested fix`
+> P0 = crash / data loss / dead feature · P1 = wrong behavior · P2 = latent / quality
+
+The orchestrator dedupes by `file:line`, then triages: **P0/P1 → Phase 3 fix wave; P2 → the owning agent's brief or a ROADMAP "known issues" note.** Reviewers cite evidence only for claims they have opened and read — no pattern-matched suspicions.
+
+- [ ] **R1 — Decision-pipeline correctness.** `decision.js`, `targeting.js`, `morale.js`, `memory.js`, `attribution.js`: state leakage between steps/turns/combats, NaN paths, scoring inversions, threshold off-by-ones, memory keys colliding, unreachable branches, UNSUPPORTED-set interactions (the `search` precedent).
+- [ ] **R2 — Movement & geometry.** `movement.js`, `utils.js`, the threat-shape code in `compat.js`: center vs top-left coordinate spaces, cell math under odd grid sizes/dimensions, BFS caps and worst-case behavior, footprint separation arithmetic, region-shape edge cases (zero radius, degenerate polygon, shapes outside scene bounds), elevation accounting.
+- [ ] **R3 — System-API contract.** `compat.js` verified call-by-call against the vendored `crucible-master/` source: every field path read, the awareness/detection gate, region effect shapes (`system.regions`, `crucible.hazard`), summon-path assumptions, group expansion APIs — flag anything the vendored source does not support verbatim, with the system file:line as evidence.
+- [ ] **R4 — Concurrency & engine.** `engine.js`, `reaction.js`, `snapshot.js`, `focus.js`, `attribution.js`: hook races, the serialized boundary chain, duplicate-turn locks, timer leaks (`setTimeout` from the turn timeout is never cleared), combat-delete cleanup, undo snapshot/restore fidelity, stale module-level state.
+- [ ] **R5 — Test & mock fidelity.** `tests/` + `helpers/mock.mjs`: where the mock diverges from real Foundry/Crucible so tests pass that shouldn't; critical paths with zero coverage (executor message confirmation, sheet-tab injection, reaction watcher timing are known); assertions that test the mock instead of the module; suite files silently excluded by the runner glob.
+
+### Phase 2 exit (orchestrator)
+- [ ] Deduped, triaged findings list; every P0/P1 has an owner from the fix wave or is folded into an outstanding brief.
+
+## Phase 3 — Fix wave (parallel, disjoint files)
+
+- [ ] Orchestrator assigns each P0/P1 to a fix agent under the ownership map — one agent per file; if a file's phase-5/6 work hasn't started, the fix can fold into that brief instead of a separate agent.
+- [ ] Every fix lands with a regression test that fails without it (the repo's convention since the 0.8.x review).
+- [ ] Commit: `Review fixes: <themes> (v0.22.1)` — patch bump on the last Phase 1 version.
+
+## Phase 4 — engine characterization (one agent, before the refactor)
 
 - [ ] **Agent E** — `tests/engine.test.mjs` only (no source edits): characterize `runTurn` and the gating chain with the mock (opt-in/owner/dead gates, AP loop, rejection continue, AP-not-spent abort, skirmisher fade, lethal-hold break). This is the safety net for the M17 refactor — the 0.8.0 ReferenceError shipped because engine.js had no coverage.
 
-## Phase 3 — the refactor (one strong agent, sequential)
+## Phase 5 — the refactor (one strong agent, sequential)
 
 - [ ] **Agent F — M17 Behavior scoring + cognitive profiles.** Owns: `scripts/decision.js`, `scripts/movement.js`, `scripts/tuning.js`.
   - The five behaviors (attack / retreat / reposition / disengage / hold) compete by score in the mid-pipeline; special stages keep their fixed slots (rout flee, GM focus, prone stand-up, hidden pursuit, summon support, level transitions).
   - Cognitive profile from taxonomy/awareness (pre-staged readers): pathing quality, reroute chance, retreat sensitivity, movement imperfection — low-awareness creatures crowd and blunder, high-awareness path well (the 5e module's INT/WIS tiers, Crucible-native).
   - Contract: all 188+ existing tests keep passing (adjust expectations only where behavior intentionally changes, and list each change in the report); new scoring tests added. Commit `Behavior scoring + cognitive profiles (v0.23.0)`.
 
-## Phase 4 — two agents in parallel (after F)
+## Phase 6 — two agents in parallel (after F)
 
 - [ ] **Agent G — M18 Movement tactics pack.** Owns: `scripts/movement.js`. Flanking destinations (seek the cell that raises the target's Flanked stage, not just score flanked targets), scoot-after-ranged (step out of sight using visibility, ranged profiles with AP to spare), doors (open unlocked blockers once per turn if the scene has them). Commit `Movement tactics pack (v0.24.0)`.
 - [ ] **Agent H — M19 Reactions + condition behaviors.** Owns: new `scripts/reactions.js`, `scripts/main.js` (orchestrator applies the 3-line wiring), `scripts/decision.js` (post-F). Hook-driven reaction triggers (counterspell/intercept/interpose via Crucible's action-message hooks) with a one-per-round tracker — **default OFF** (the 5e module ships OA/reactions off because they interrupt players; copy that lesson). Condition behaviors: grappled tries escape, blinded closes or holds. Commit `Reaction table + condition behaviors (v0.25.0)`.
 
-## Phase 5 — docs & close-out
+## Phase 7 — docs, acceptance review & close-out
 
 - [ ] **Agent I — docs sync:** ROADMAP (matrix rows + milestone sections for M14–M19, test counts), README (feature bullets, known limitations, roadmap paragraph), live-QA checklist extension, lang audit. Version numbers ride the per-milestone commits; final `git log` review.
+- [ ] **R6 — Acceptance reviewer (read-only, after I):** one final reviewer on the day's complete diff (`git diff 200383f..HEAD` — v0.18.0 baseline to close-out). Verify every commit-message claim against the code, the wiring guard and full suite green, docs match actual behavior, no TODOs or dead settings left anywhere, ROADMAP matrix honest. Verdict per milestone: **pass / fix-first** — fixes ride patch commits before close-out.
 - [ ] Orchestrator: full suite, wiring guard green, delete/merge this plan file, push decision left to the user.
 
 ## Risk register
@@ -91,6 +119,8 @@
 | M17 refactor regresses decision behavior | Agent E's characterization tests run first; keep the BehaviorContext shape |
 | Group semantics differ from expectations | Conservative opt-in gating; skip-on-owner preserved |
 | Parallel agents collide | Strict ownership map; shared seams pre-staged; merges sequential with suite gates |
+| Reviews find P0s mid-day | By design — the swarm sits right after the first merges, and the fix wave completes **before** the risky refactor touches decision.js again |
+| Fix wave collides with phase 5/6 work | Triage rule: a finding on a file whose refactor hasn't started folds into that brief instead of spawning a fix agent |
 | Session dies mid-day | Commit after every phase; checkboxes above track resume point |
 
 ## Resume protocol (if the day starts from a cold session)
@@ -131,3 +161,32 @@
 
 **I (Docs sync):**
 > In D:\Coding\Reps\melting-pot: sync all documentation with the day's shipped milestones. ROADMAP.md: flip matrix rows, add milestone sections in the established style, update test counts and the live-QA checklist. README.md: feature bullets, known limitations, roadmap paragraph. Keep the audit table honest (✅/🟡/❌ with file refs). No source changes. Report a diff summary.
+
+---
+
+## Paste-ready reviewer briefs
+
+Reviewers are read-only (use the Explore agent). Common preamble for all six:
+
+> Read-only review of the Foundry VTT module at D:\Coding\Reps\melting-pot (ignore the vendored 5e-npc-combat-automation/ unless your lens says otherwise). You must NOT edit any file. Verify every candidate finding by opening the cited code before reporting — no pattern-matched suspicions. Report each finding as `[P0|P1|P2] file:line — issue — evidence — suggested fix` (P0 = crash/data loss/dead feature, P1 = wrong behavior, P2 = latent/quality), and explicitly say "no findings" for any lens that comes up clean.
+
+**R1 (Decision-pipeline correctness):**
+> Lens: scripts/decision.js, targeting.js, morale.js, memory.js, attribution.js, cross-referenced against scripts/tuning.js constants and the tests that pin them. Hunt: state leaking across decision steps, turns, or combats; NaN/Infinity paths; scoring inversions and threshold off-by-ones; memory-key collisions (combat ids, actor ids); unreachable branches; interactions with the UNSUPPORTED set (note the deliberate `search` invocation precedent in pursuitPlan).
+
+**R2 (Movement & geometry):**
+> Lens: scripts/movement.js, scripts/utils.js, and the region-threat code in scripts/compat.js. Hunt: center-vs-top-left coordinate confusion, cell math under unusual grid sizes/dimensions, BFS worst cases (the 6000-node cap, nontermination, path-reconstruction truncation), footprint separation arithmetic for large tokens, region-shape edge cases (zero radius, degenerate/self-intersecting polygons, shapes outside scene bounds), elevation displacement accounting, movement budget under/overspend.
+
+**R3 (System-API contract):**
+> Lens: scripts/compat.js verified call-by-call against the vendored system source in crucible-master/ (the system is pre-1.0 and this file is the only place it is touched). For every field path read and API called, confirm the vendored source supports it and cite the system file:line as evidence. Pay special attention to: `skills.awareness.passive`, effect `system.regions` references, `crucible.hazard` behavior typing, summon action assumptions, group expansion (`expandGroups`), reserve-pool semantics, and TokenDocument move/elevation APIs.
+
+**R4 (Concurrency & engine):**
+> Lens: scripts/engine.js, reaction.js, snapshot.js, focus.js, attribution.js. Hunt: hook races and ordering assumptions, the serialized boundary chain (can anything bypass it?), duplicate-turn lock correctness (key includes round/turn?), the turn-timeout setTimeout never being cleared, module-level state surviving combat deletion, snapshot/restore completeness and idempotency, focus cleanup paths.
+
+**R5 (Test & mock fidelity):**
+> Lens: tests/ and tests/helpers/mock.mjs. Hunt: places where the mock diverges from real Foundry v14 / Crucible 0.10.2 behavior so tests pass that shouldn't; critical paths with zero coverage (executor message confirmation, sheet-tab DOM injection, reaction watcher timing are known; find more); assertions that test the mock rather than the module; runner-glob exclusions; tests that would not fail on a plausible regression.
+
+**Fix wave (template — one per disjoint file group):**
+> In D:\Coding\Reps\melting-pot: fix the following triaged findings, each with a regression test that fails without the fix: <findings with file:line>. You own only the files named in these findings. npm test must be fully green. Report per finding: fixed / refuted (with evidence) / deferred (with reason).
+
+**R6 (Acceptance reviewer — end of day):**
+> Read-only acceptance pass over the day's complete diff in D:\Coding\Reps\melting-pot: `git diff 200383f..HEAD`. For each commit between the v0.18.0 baseline and HEAD, verify the commit message's claims against the actual code; confirm the full suite and the tests/wiring.test.mjs guard pass; confirm ROADMAP.md and README.md match actual behavior; sweep for leftover TODOs, dead settings, and registered-but-never-called hooks. Verdict per milestone: pass / fix-first, with file:line evidence for any fix-first.
