@@ -3,9 +3,22 @@
  *
  * A ring buffer of automated-turn decision rows for observability. Exposed through
  * the module API: api.trace.summary() / api.trace.last() / api.trace.download().
+ *
+ * Row shape notes for analysis: `feet` is planar distance booked against the stride
+ * budget — elevation change rides separately in `verticalFt` (3D magnitude =
+ * Math.hypot(feet, verticalFt)); `turn` is present on rows from 0.18.2 onward;
+ * timed-out turns emit exactly one row with `timedOut: true` and zero actions/feet.
  */
+import {MODULE_ID, SETTINGS} from "./settings.js";
 
-const RING_MAX = 200;
+// The GM-facing traceBuffer setting (50-2000, default 200) decides how many turns
+// the buffer holds; it was registered-but-never-read until 0.18.2, which silently
+// truncated long fights' exported evidence.
+function ringMax() {
+  const v = Number(game.settings.get(MODULE_ID, SETTINGS.TRACE_BUFFER));
+  return (Number.isFinite(v) && v >= 50) ? v : 200;
+}
+
 let rows = [];
 
 /**
@@ -19,7 +32,7 @@ let rows = [];
  */
 export function recordTurn(row) {
   rows.push({timestamp: new Date().toISOString(), ...row});
-  if ( rows.length > RING_MAX ) rows.shift();
+  if ( rows.length > ringMax() ) rows.shift();
 }
 
 /** The most recent n turn rows. */
@@ -32,7 +45,9 @@ export function summary(n = 10) {
   const slice = rows.slice(-n);
   const lines = slice.map(r =>
     `[${r.timestamp}] ${r.actor} (r${r.round}${r.disposition ? `, ${r.disposition}` : ""})` +
-    ` → ${r.target ?? "—"} | ${r.actions} action(s), ${r.feet} ft${r.errors ? " | ⚠ " + r.errors : ""}${r.timedOut ? " | ⏱ TIMED OUT" : ""}`);
+    ` → ${r.target ?? "—"} | ${r.actions} action(s), ${r.feet} ft` +
+    `${r.verticalFt ? ` (+${r.verticalFt} ft vertical)` : ""}` +
+    `${r.errors ? " | ⚠ " + r.errors : ""}${r.timedOut ? " | ⏱ TIMED OUT" : ""}`);
   console.log(`%c[melting-pot] AI trace — last ${slice.length} turn(s)`, "color: #b5651d; font-weight: bold;\n" + lines.join("\n"));
   return lines;
 }
