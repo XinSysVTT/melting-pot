@@ -234,6 +234,23 @@ export function makeToken(actor, {x = 1000, y = 1000, name = actor.name, size = 
   return doc;
 }
 
+/** A combatant document linked to a token (models combat membership for
+ *  perception/targeting tests — snapshot() intersects enemies with these).
+ *  Pass no token to fall back to the actor's first registered token. */
+export function makeCombatant(actor, token = null, {defeated = false} = {}) {
+  const doc = token ?? actor.getActiveTokens(true, true)[0] ?? null;
+  return {
+    id: nextId("cmb"),
+    name: actor.name,
+    actorId: actor.id,
+    tokenId: doc?.id ?? null,
+    actor,
+    token: doc,
+    isDefeated: defeated,
+    sceneId: canvasState.scene?.id ?? null
+  };
+}
+
 /** A minimal combat mock. */
 export function makeCombat(combatants) {
   const combat = {

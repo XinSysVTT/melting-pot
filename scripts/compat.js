@@ -415,6 +415,22 @@ export function spellActions(actor) {
 }
 
 /**
+ * Cheap precheck for actions the system will refuse outright, so the AI never
+ * burns a turn step (or a trace "rejected" entry) on a guaranteed refusal.
+ * Models the one refusal that bites the AI in practice: Crucible's escape is
+ * restraint-only (HOOKS.escape.canUse requires an effect carrying the
+ * restrained status with a finite DC). Unknown actions default to true —
+ * only certainties belong here.
+ */
+export function canActorUseAction(actor, actionId) {
+  if ( actionId === "escape" ) {
+    const effects = actor?.effects ?? [];
+    return effects.some(e => (e?.statuses?.has?.("restrained") === true) && Number.isFinite(e?.system?.dc));
+  }
+  return true;
+}
+
+/**
  * Execute an action without any dialog, forcing the given target actors.
  * forcedTargets is read by CrucibleAction.acquireTargets and is the mechanism the
  * system itself uses for programmatic targeting (hazard dialogs, AI actors).
@@ -539,7 +555,23 @@ export async function moveTokenTo(tokenDocument, x, y, {elevation = null, action
   }
   if ( typeof tokenDocument.move === "function" ) {
     try {
-      const result = await tokenDocument.move(waypoint);
+      // A previously interrupted move can leave this token's movement workflow
+      // pending forever (v14 pauses resolution at region checkpoints); issuing a
+      // new move also stops the old one, but make it explicit so a wedged
+      // workflow can never hold the next hop hostage.
+      tokenDocument.stopMovement?.();
+      // Race the workflow against a watchdog: a move that never resolves (region
+      // checkpoint pending) is treated as blocked so the caller zeroes the
+      // movement budget and ends its turn instead of hanging to the timeout.
+      const MOVE_WATCHDOG_MS = 15000;
+      let watchdog;
+      const gate = new Promise(resolve => { watchdog = setTimeout(() => resolve("watchdog"), MOVE_WATCHDOG_MS); });
+      const result = await Promise.race([tokenDocument.move(waypoint), gate]);
+      clearTimeout(watchdog);
+      if ( result === "watchdog" ) {
+        console.warn(`[melting-pot] move workflow for "${tokenDocument.name}" did not resolve within ${MOVE_WATCHDOG_MS}ms — treating as blocked`);
+        return false;
+      }
       const ok = (result === true) || (typeof result === "object" && result !== null && result.completed !== false);
       if ( ok ) return true;
       return false; // blocked — do not teleport through the obstruction
