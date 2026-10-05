@@ -231,8 +231,24 @@ export function decide(actor, snap, ctx) {
     if ( bandsPutTargetOnOurLevel ) {
       debug("decision: cross-level target is on our own level by elevation — approach");
       // fall through to the elevation-banded approach branch
+    } else if ( b.budgetFeet > 0 ) {
+      // No transition serves this level mismatch — but if the target sits at a
+      // different ELEVATION (a hovering flier over ground hunters, or a hunter
+      // beneath a ledge), the elevation-aware approach can still close the gap:
+      // flying creatures descend and climbing creatures ascend by their own
+      // movement, no stairs required (live Verdant Paths: 46 rounds of mutual
+      // pacifism because both sides dead-ended here). The movement workflow
+      // clamps every hop to what the creature and terrain actually allow, so an
+      // actor that genuinely cannot change level makes no progress, zeroes its
+      // budget, and ends in the defend filler — the same terminal state as
+      // before, reached honestly.
+      debug("decision: cross-level target without transitions — elevation approach");
+      return {
+        type: "move", target, profile: b.profile, reason: "attack", desiredRange: 0,
+        desiredElevation: Number.isFinite(target.elevation) ? target.elevation : null
+      };
     } else {
-      debug("decision: cross-level target with no usable transition — defend");
+      debug("decision: cross-level target with no usable transition and no budget — defend");
       return fillerPlan(b);
     }
   }

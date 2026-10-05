@@ -309,13 +309,29 @@ describe("decision: cross-level transition resolution", () => {
     assert.equal(plan.transition.x, 2200); // took the farther, useful transition
   });
 
-  test("when no transition names a destination at all, the filler defends", () => {
+  test("a cross-level target with no usable transition is engaged by elevation approach", () => {
+    // Live Verdant Paths stalemate: self on "lower", the flier level-less and 50ft
+    // up, and the only stairs serve the level the actor stands on — the old gate
+    // dead-ended into defend-forever. The elevation approach closes the gap (the
+    // movement workflow clamps what the creature cannot do), so the dead-end is
+    // reached honestly only once the budget is spent.
     const actor = actorWith();
     addStairs({x: 500, y: 1000, levels: ["lower"]}); // only serves the level the actor stands on
-    const enemy = crossLevelEnemy("Upstairs", 30, {levelId: null});
+    const enemy = crossLevelEnemy("Upstairs", 30, {levelId: null, vertical: 50});
     const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: "lower"};
     const plan = decide(actor, snap, crossLevelContext());
-    assert.equal(plan.type, "filler"); // genuinely nothing to move to
+    assert.equal(plan.type, "move"); // pre-fix: defend filler
+    assert.notEqual(plan.reason, "level"); // no stair hunt — nothing usable
+    assert.equal(plan.desiredElevation, 50); // climbs toward the target
+  });
+
+  test("a cross-level target with no usable transition still defends once the budget is spent", () => {
+    const actor = actorWith();
+    addStairs({x: 500, y: 1000, levels: ["lower"]});
+    const enemy = crossLevelEnemy("Upstairs", 30, {levelId: null, vertical: 50});
+    const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: "lower"};
+    const plan = decide(actor, snap, {...crossLevelContext(), budgetFeet: 0});
+    assert.equal(plan.type, "filler"); // nothing achievable this turn
     assert.equal(plan.actionId, "defend");
   });
 

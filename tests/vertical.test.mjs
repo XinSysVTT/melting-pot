@@ -139,23 +139,31 @@ describe("decision: verticality", () => {
     assert.equal(plan.transition.x, 700);
   });
 
-  test("a cross-level target with no transition defends instead", () => {
+  test("a cross-level target with no transition is engaged by elevation approach", () => {
+    // 0.18.2: the defend dead-end stranded whole encounters (live Verdant Paths:
+    // fliers overhead vs grounded hunters, no stairs — both sides defended 46
+    // rounds). The elevation approach closes the gap; the movement workflow
+    // clamps what the creature cannot actually do.
     const actor = makeActor({name: "Stuck", flags: {auto: true}});
     actor.actions = standardActions();
     const entry = crossLevelEnemy("Upstairs", {distance: 30});
     entry.tokenDocument = null;
     const plan = decide(actor, makeSnapshot(actor, [entry], {selfToken: null}), context());
-    assert.equal(plan.type, "filler");
+    assert.equal(plan.type, "move");
+    assert.notEqual(plan.reason, "level"); // no stairs to seek
+    assert.equal(plan.desiredElevation, entry.elevation);
   });
 
-  test("the transition must serve the target's level", () => {
+  test("the transition must serve the target's level — unusable ones fall back to the elevation approach", () => {
     const actor = makeActor({name: "Chaser", flags: {auto: true}});
     actor.actions = standardActions();
     addStairs({x: 500, y: 1000, levels: ["lower", "other"]}); // does not serve "upper"
     const entry = crossLevelEnemy("Upstairs", {distance: 30});
     entry.tokenDocument = null;
     const plan = decide(actor, makeSnapshot(actor, [entry], {selfToken: null}), context());
-    assert.equal(plan.type, "filler");
+    assert.equal(plan.type, "move");
+    assert.notEqual(plan.reason, "level");
+    assert.equal(plan.desiredElevation, entry.elevation);
   });
 
   test("same-level enemies outrank a cross-level enemy", () => {
