@@ -32,6 +32,22 @@ export function snapshot(actor) {
   const D = CONST.TOKEN_DISPOSITIONS;
   const selfLevel = compat.tokenLevel(tokenDocument);
 
+  // Combat membership: once combat has started, only ACTIVE combatants (registered
+  // in the combat and not defeated) are actionable as enemies/allies — a token
+  // pulled from the combat but left on the scene must not be attacked (2026-10-05
+  // live run: an artillery fired on a non-combatant for three turns). `all` stays
+  // unfiltered so GM focus-fire can still designate any perceivable token,
+  // combatant or not.
+  const combat = game.combat;
+  let activeTokenIds = null;
+  if ( combat?.started ) {
+    activeTokenIds = new Set();
+    for ( const combatant of combat.combatants ?? [] ) {
+      if ( combatant.isDefeated ) continue;                     // downed combatants drop out of targeting
+      if ( combatant.tokenId != null ) activeTokenIds.add(combatant.tokenId); // some combatants may lack a token
+    }
+  }
+
   /** @type {PerceivedCombatant[]} */
   const enemies = [];
   /** @type {PerceivedCombatant[]} */
@@ -77,8 +93,10 @@ export function snapshot(actor) {
       // Line of sight: a wall between us makes attacks pointless (targets inside houses)
       sightBlocked: compat.sightBlocked(tokenDocument, doc)
     };
-    if ( disposition === D.HOSTILE ) enemies.push(entry);
-    else if ( disposition === D.FRIENDLY ) allies.push(entry);
+    // Non-combatants (while combat runs) are perceivable but not actionable
+    const activeCombatant = !activeTokenIds || activeTokenIds.has(doc.id);
+    if ( disposition === D.HOSTILE && activeCombatant ) enemies.push(entry);
+    else if ( disposition === D.FRIENDLY && activeCombatant ) allies.push(entry);
     all.push(entry); // everything perceivable — GM focus fire may designate any of these
   }
 

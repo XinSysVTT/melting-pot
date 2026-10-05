@@ -2,7 +2,7 @@
 import "./helpers/mock.mjs";
 import {test, describe} from "node:test";
 import assert from "node:assert/strict";
-import {makeActor, makeToken, makeCombat, makeEnemyEntry, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
+import {makeActor, makeToken, makeCombat, makeCombatant, makeEnemyEntry, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 import {standardActions, makeSnapshot} from "./helpers/world.mjs";
 
 import {decide} from "../scripts/decision.js";
@@ -75,6 +75,68 @@ describe("perception: hidden presences", () => {
     corpse.system.isDead = true;
     makeToken(corpse, {x: 1200, y: 1000, hidden: true});
     assert.equal(snapshot(watcher).hidden.length, 0);
+  });
+});
+
+describe("perception: combat membership", () => {
+  // 2026-10-05 live regression: a token removed from the combat but left on the
+  // scene stayed a valid target and an artillery fired on the non-combatant for
+  // three turns. While combat runs, enemies/allies are intersected with the set
+  // of active (non-defeated) combatant token ids; `all` stays unfiltered.
+
+  test("a hostile token outside the combat is not a target while combat runs", () => {
+    resetWorld();
+    game.combat = null;
+    const watcher = hunter();
+    const watcherToken = makeToken(watcher, {x: 1000, y: 1000});
+    const fighter = makeActor({name: "Fighter", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const fighterToken = makeToken(fighter, {x: 1200, y: 1000});
+    const bystander = makeActor({name: "Bystander", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    makeToken(bystander, {x: 1400, y: 1000});
+    makeCombat([
+      makeCombatant(watcher, watcherToken),
+      makeCombatant(fighter, fighterToken)
+    ]);
+    const snap = snapshot(watcher);
+    assert.equal(snap.enemies.length, 1);
+    assert.equal(snap.enemies[0].actor.name, "Fighter");
+    assert.equal(snap.all.length, 2, "the bystander stays perceivable — GM focus-fire may designate it");
+  });
+
+  test("a defeated combatant's token is dropped from enemies and allies", () => {
+    resetWorld();
+    game.combat = null;
+    const watcher = hunter();
+    const watcherToken = makeToken(watcher, {x: 1000, y: 1000});
+    const standing = makeActor({name: "Standing", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const standingToken = makeToken(standing, {x: 1200, y: 1000});
+    const downed = makeActor({name: "Downed", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const downedToken = makeToken(downed, {x: 1400, y: 1000});
+    makeCombat([
+      makeCombatant(watcher, watcherToken),
+      makeCombatant(standing, standingToken),
+      makeCombatant(downed, downedToken, {defeated: true})
+    ]);
+    const snap = snapshot(watcher);
+    assert.equal(snap.enemies.length, 1);
+    assert.equal(snap.enemies[0].actor.name, "Standing");
+    assert.equal(snap.all.length, 2, "the downed token is still perceivable, just not actionable");
+  });
+
+  test("without a running combat every hostile token is still a target", () => {
+    resetWorld();
+    game.combat = null;
+    const watcher = hunter();
+    makeToken(watcher, {x: 1000, y: 1000});
+    makeToken(makeActor({name: "Foe One", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY}), {x: 1200, y: 1000});
+    makeToken(makeActor({name: "Foe Two", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY}), {x: 1400, y: 1000});
+    assert.equal(snapshot(watcher).enemies.length, 2);
+    // A combat that exists but has not started changes nothing yet
+    const pending = makeCombat([]);
+    pending.started = false;
+    assert.equal(snapshot(watcher).enemies.length, 2, "not started — no membership filter applies");
+    pending.started = true;
+    assert.equal(snapshot(watcher).enemies.length, 0, "once started, membership governs");
   });
 });
 

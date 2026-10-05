@@ -27,8 +27,20 @@ export const TUNING = {
     grudgeCap: 50,        // max raw grudge points considered
     grudgeScale: 0.3,     // grudge → score multiplier
     persistenceBonus: 25, // keep last turn's target (no flip-flopping)
-    spreadPenalty: 15,    // per ally who already picked the same target this round
-    alliesEngagingPenalty: 8,
+    // Social penalties (crowding by allies) are denominated in FEET of equivalent
+    // distance and converted to score with the same per-foot rate as the distance
+    // penalty (targeting.js). House rule calibrated 2026-10-05: the old absolute
+    // penalties (15/ally spread + 8/foe engaging against ~0.4 score/ft of distance)
+    // dominated distance entirely — a guardian (weakest bonuses) walked past an
+    // adjacent enemy to an unreachable one 60+ ft away and never attacked in 35
+    // live turns. Denominated in feet, crowding scales with the profile's own
+    // distance sensitivity, so an adjacent engaged enemy outranks a distant
+    // unengaged one for every archetype.
+    spreadFeet: 10,       // per ally who already picked the same target this round ("walk 10 ft to spread out")
+    engagedFeet: 6,       // per other foe already engaged with the target
+    engagedMeleeFeet: 3,  // engaging tax inside the melee band — being engaged with your attacker is the normal state of melee, not "crowded"
+    socialPenaltyCapFeet: 20, // total social tax never exceeds this many equivalent feet, however many allies pile on (≈ a guardian's 50 ft chase at 0.4 score/ft — the worst-case distance penalty a melee actor realistically sees)
+    meleeBandFeet: 10,    // "within melee band": engagement radius (5 ft) + typical melee reach (5 ft)
     blindTargetPenalty: 30 // target behind a sight-blocking wall (no clear shot)
   },
 
