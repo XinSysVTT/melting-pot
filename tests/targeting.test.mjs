@@ -111,10 +111,14 @@ describe("targeting: engagement sanity", () => {
     assert.equal(pick.actor.name, "Engaged");
   });
 
-  test("an adjacent enemy engaged only by the actor scores better than one also engaged by a real ally", () => {
+  test("an adjacent wounded enemy scores better than a healthy one a real ally is already engaging", () => {
     const self = selfToken();
     const helper = allyActor("Helper");
-    const solo = enemy("Solo", {hpPct: 1, distance: 5, engagedEnemies: [{actor: self.actor}]});
+    // Health is no longer equal on both sides: Solo's finish bonus (0.1 × 40 = 4)
+    // must outweigh the one REAL ally's melee-band engaging tax (3 ft × 0.3 = 0.9).
+    // The old shape (equal health) passed under any scoring regime — finish
+    // contributed 0 to both candidates — and proved nothing.
+    const solo = enemy("Solo", {hpPct: 0.9, distance: 5, engagedEnemies: [{actor: self.actor}]});
     const scrum = enemy("Scrum", {hpPct: 1, distance: 5, engagedEnemies: [{actor: self.actor}, {actor: helper}]});
     const pick = pickTarget([scrum, solo], profile, {selfToken: self, actorId: self.actor.id});
     assert.equal(pick.actor.name, "Solo");

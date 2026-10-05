@@ -39,7 +39,7 @@ export const TUNING = {
     spreadFeet: 10,       // per ally who already picked the same target this round ("walk 10 ft to spread out")
     engagedFeet: 6,       // per other foe already engaged with the target
     engagedMeleeFeet: 3,  // engaging tax inside the melee band — being engaged with your attacker is the normal state of melee, not "crowded"
-    socialPenaltyCapFeet: 20, // total social tax never exceeds this many equivalent feet, however many allies pile on (≈ a guardian's 50 ft chase at 0.4 score/ft — the worst-case distance penalty a melee actor realistically sees)
+    socialPenaltyCapFeet: 20, // total social tax never exceeds this many equivalent feet, however many allies pile on (≈ a 20 ft chase at the guardian's 0.4 score/ft — 8 score points, deliberately well under the 20 points a real 50 ft chase costs, so distance keeps the louder voice)
     meleeBandFeet: 10,    // "within melee band": engagement radius (5 ft) + typical melee reach (5 ft)
     blindTargetPenalty: 30 // target behind a sight-blocking wall (no clear shot)
   },

@@ -252,7 +252,11 @@ function crossLevelContext() {
 describe("decision: cross-level transition resolution", () => {
   beforeEach(() => resetWorld());
 
-  test("(a) an empty-levels transition resolves the destination from the target's level", () => {
+  // Characterization, not regression: pre-existing behavior — the target's own
+  // levelId short-circuits the resolution, so the plan is identical before and
+  // after the elevation-band fix. Kept to pin the resolution order (named level
+  // wins over anything else).
+  test("an empty-levels transition resolves the destination from the target's named level", () => {
     const actor = actorWith();
     addStairs({x: 500, y: 1000, levels: []}); // serves every level
     const enemy = crossLevelEnemy("Upstairs", 30, {levelId: "upper"});
@@ -261,6 +265,35 @@ describe("decision: cross-level transition resolution", () => {
     assert.equal(plan.type, "move"); // not a defend filler
     assert.equal(plan.reason, "level");
     assert.equal(plan.transition.destinationLevelId, "upper");
+  });
+
+  test("an all-serving transition with a level-less target resolves the destination from elevation bands", () => {
+    // 2026-10-05 mirror-case regression: the actor names a level, the target
+    // names none, the only stairwell serves every level — the old resolution
+    // (`t.levels.find(...)` on an empty list) found no nameable destination and
+    // defended forever. The target's elevation band names it instead.
+    const actor = actorWith();
+    addStairs({x: 500, y: 1000, levels: []}); // serves every level
+    const enemy = crossLevelEnemy("Upstairs", 30, {levelId: null, vertical: 50}); // 50ft: inside the upper band
+    const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: "lower"};
+    const plan = decide(actor, snap, crossLevelContext());
+    assert.equal(plan.type, "move"); // pre-fix: defend filler
+    assert.equal(plan.reason, "level");
+    assert.equal(plan.transition.destinationLevelId, "upper");
+  });
+
+  test("a level-less target inside the actor's own elevation band approaches instead of hunting stairs", () => {
+    // The other half of the mirror case: the band resolution says the target is
+    // on the level the actor already stands on — no stairs to seek, the
+    // elevation-aware approach closes the height gap instead of defending.
+    const actor = actorWith();
+    addStairs({x: 500, y: 1000, levels: []});
+    const enemy = crossLevelEnemy("Upstairs", 30, {levelId: null, vertical: 20}); // 20ft: inside lower's band
+    const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: "lower"};
+    const plan = decide(actor, snap, crossLevelContext());
+    assert.equal(plan.type, "move"); // pre-fix: defend filler
+    assert.notEqual(plan.reason, "level"); // no stair hunt — same level by elevation
+    assert.equal(plan.desiredElevation, 20); // climbs toward the target
   });
 
   test("a transition that only serves the actor's own level is skipped for one that leads elsewhere", () => {

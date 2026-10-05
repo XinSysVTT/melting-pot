@@ -190,16 +190,33 @@ export function decide(actor, snap, ctx) {
     let transition = null;
     let destinationLevelId = null;
     let bestDist = Infinity;
+    // An all-serving transition plus a target that names no level: when the
+    // target's elevation falls inside the level we already stand on, there is
+    // no floor change to hunt — the elevation-aware approach below closes the
+    // gap instead of defending.
+    let bandsPutTargetOnOurLevel = false;
     for ( const t of compat.levelTransitions() ) {
       // A fixed level list must include the target's level when the target names
       // one; an empty list serves every level (compat.levelTransitions) and is
       // always a candidate.
       if ( t.levels.length && (target.levelId && !t.levels.includes(target.levelId)) ) continue;
       // Resolve where this transition would actually take us: the target's level
-      // when it names one, otherwise a served level other than the one we stand
-      // on. A transition that resolves to nothing cannot be used — keep looking
-      // instead of dead-ending on the nearest stairs that lead nowhere.
-      const resolved = target.levelId ?? t.levels.find(l => (l !== selfLevelId)) ?? null;
+      // when it names one; otherwise a served level other than the one we stand
+      // on; otherwise — an all-serving transition and a level-less target — the
+      // level whose elevation band contains the target's elevation (the mirror
+      // case that dead-ended whole encounters in defend-forever: a stairwell
+      // that serves everything resolves to nothing without this). A transition
+      // that resolves to nothing cannot be used — keep looking instead of
+      // dead-ending on the nearest stairs that lead nowhere.
+      let resolved;
+      if ( target.levelId ) {
+        resolved = target.levelId;
+      } else if ( t.levels.length ) {
+        resolved = t.levels.find(l => (l !== selfLevelId)) ?? null;
+      } else {
+        resolved = levelIdForElevation(target.elevation);
+        if ( resolved && (resolved === selfLevelId) ) bandsPutTargetOnOurLevel = true;
+      }
       if ( !resolved || (resolved === selfLevelId) ) continue;
       const d = Math.hypot(t.x - selfCenter.x, t.y - selfCenter.y);
       if ( d < bestDist ) { bestDist = d; transition = t; destinationLevelId = resolved; }
@@ -211,8 +228,13 @@ export function decide(actor, snap, ctx) {
         transition: {...transition, destinationLevelId}
       };
     }
-    debug("decision: cross-level target with no usable transition — defend");
-    return fillerPlan(b);
+    if ( bandsPutTargetOnOurLevel ) {
+      debug("decision: cross-level target is on our own level by elevation — approach");
+      // fall through to the elevation-banded approach branch
+    } else {
+      debug("decision: cross-level target with no usable transition — defend");
+      return fillerPlan(b);
+    }
   }
 
   // 6. Reposition: approach, or kite away when an enemy is inside half the standoff.
@@ -241,6 +263,32 @@ export function decide(actor, snap, ctx) {
 /* -------------------------------------------- */
 /*  Pipeline helpers (pure over the context)    */
 /* -------------------------------------------- */
+
+/**
+ * The scene level whose elevation band contains the given elevation. Bands span
+ * [base, next base) upward; the lowest band extends downward without bound and
+ * the topmost upward, so every finite elevation resolves to some level. Null
+ * when the scene carries no usable level data or the elevation is not finite —
+ * nothing nameable, the documented defend fallback. Mirrors the system's level
+ * model (compat.changeLevel): canvas.scene.levels is a Map of
+ * {id, elevation: {base}}.
+ */
+function levelIdForElevation(elevation) {
+  const levels = [];
+  for ( const [key, level] of (canvas?.scene?.levels?.entries?.() ?? []) ) {
+    const base = level?.elevation?.base;
+    if ( !Number.isFinite(base) ) continue;
+    levels.push({id: level.id ?? key, base});
+  }
+  if ( !levels.length || !Number.isFinite(elevation) ) return null;
+  levels.sort((a, b) => a.base - b.base);
+  let found = levels[0].id; // below the lowest base still belongs to the ground floor
+  for ( const level of levels ) {
+    if ( elevation >= level.base ) found = level.id;
+    else break;
+  }
+  return found;
+}
 
 /**
  * Hidden-target pursuit (M12): nothing is visible, but memory remembers where a

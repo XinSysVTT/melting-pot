@@ -38,9 +38,15 @@ export function snapshot(actor) {
   // live run: an artillery fired on a non-combatant for three turns). `all` stays
   // unfiltered so GM focus-fire can still designate any perceivable token,
   // combatant or not.
+  // The filter only binds when the active combat belongs to the VIEWED scene:
+  // the engine automates every started combat, and with two running at once
+  // `game.combat` points at whichever the UI considers active — keying on it
+  // alone emptied this scene's enemy list into whole-encounter pacifism. A
+  // combat from another scene (or without a scene) fails open to the
+  // disposition-only targeting that predates membership filtering.
   const combat = game.combat;
   let activeTokenIds = null;
-  if ( combat?.started ) {
+  if ( combat?.started && ((combat.scene?.id ?? null) === (canvas.scene?.id ?? null)) ) {
     activeTokenIds = new Set();
     for ( const combatant of combat.combatants ?? [] ) {
       if ( combatant.isDefeated ) continue;                     // downed combatants drop out of targeting

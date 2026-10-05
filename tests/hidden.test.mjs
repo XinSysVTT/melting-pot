@@ -2,7 +2,7 @@
 import "./helpers/mock.mjs";
 import {test, describe} from "node:test";
 import assert from "node:assert/strict";
-import {makeActor, makeToken, makeCombat, makeCombatant, makeEnemyEntry, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
+import {makeActor, makeToken, makeCombat, makeCombatant, makeEnemyEntry, resetWorld, canvasState, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 import {standardActions, makeSnapshot} from "./helpers/world.mjs";
 
 import {decide} from "../scripts/decision.js";
@@ -137,6 +137,32 @@ describe("perception: combat membership", () => {
     assert.equal(snapshot(watcher).enemies.length, 2, "not started — no membership filter applies");
     pending.started = true;
     assert.equal(snapshot(watcher).enemies.length, 0, "once started, membership governs");
+  });
+
+  test("a second combat on another scene does not empty the viewed scene's enemy list", () => {
+    // 2026-10-05 regression: the engine automates every started combat, so with
+    // two running at once `game.combat` points at the other fight — keying the
+    // membership filter on it alone left this scene's hostiles unactionable
+    // (whole-encounter pacifism). Only a combat on the VIEWED scene governs.
+    resetWorld();
+    game.combat = null;
+    canvasState.scene.id = "scene-a";
+    const watcher = hunter();
+    const watcherToken = makeToken(watcher, {x: 1000, y: 1000});
+    const fighter = makeActor({name: "Fighter", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const fighterToken = makeToken(fighter, {x: 1200, y: 1000});
+    const combatA = makeCombat([
+      makeCombatant(watcher, watcherToken),
+      makeCombatant(fighter, fighterToken)
+    ]);
+    combatA.scene.id = "scene-a"; // mock gap: makeCombat's scene carries no id — the test shapes it like the real system
+    // A second fight starts on another scene; the UI's active combat flips to it.
+    const combatB = makeCombat([]);
+    combatB.scene.id = "scene-b";
+    game.combats = [combatA, combatB];
+    const snap = snapshot(watcher); // game.combat === combatB here (makeCombat set it)
+    assert.equal(snap.enemies.length, 1, "the viewed scene's combatants stay actionable");
+    assert.equal(snap.enemies[0].actor.name, "Fighter");
   });
 });
 
