@@ -42,13 +42,21 @@ export function isImmune(actor) {
   return actor?.getFlag(MODULE_ID, "moraleImmune") === true;
 }
 
-/** Current morale state for an actor within the active combat (or null when disabled/immune). */
-export function stateFor(actor) {
+/**
+ * Current morale state for an actor within the given combat (or null when
+ * disabled/immune). The combat is passed by the engine — the same object that
+ * triggered the turn — because the game.combat global can transition (or null)
+ * mid-turn while state must stay keyed to the triggering combat. Falls back to
+ * the global when called without one (hook listeners, older callers).
+ * @param {CrucibleActor} actor
+ * @param {Combat} [combat]  the combat to key the state against; defaults to game.combat
+ */
+export function stateFor(actor, combat = null) {
   if ( !moraleEnabled() || !actor || isImmune(actor) ) return null;
-  const combat = game.combat;
-  if ( combat?.started !== true ) return null;
+  const combatRef = combat ?? game.combat;
+  if ( combatRef?.started !== true ) return null;
   const stored = actor.getFlag(MODULE_ID, "moraleState");
-  const valid = stored && (stored.combatId === combat.id);
+  const valid = stored && (stored.combatId === combatRef.id);
   if ( !valid ) return {level: startingMorale(actor), disposition: DISPOSITIONS.STEADY};
   return {level: stored.level, disposition: stored.disposition ?? dispositionFor(stored.level)};
 }

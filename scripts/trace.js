@@ -9,8 +9,13 @@ const RING_MAX = 200;
 let rows = [];
 
 /**
- * Record one automated turn. Called by the engine when a turn completes.
- * @param {object} row  {combatId, round, actorId, actor, disposition, target, actions, feet, errors}
+ * Record one automated turn. Called by the engine when a turn completes (or by the
+ * timeout handler when a turn is abandoned — such rows carry timedOut: true and the
+ * zombie runTurn emits nothing). The row is built by the caller from the COMBAT
+ * ARGUMENT's captured round/turn, never from the game.combat global at row-build
+ * time (round transitions null the global — live capture had round:null rows).
+ * @param {object} row  {combatId, round, turn, actorId, actor, disposition, target,
+ *                      actions, feet, verticalFt, errors, timedOut?}
  */
 export function recordTurn(row) {
   rows.push({timestamp: new Date().toISOString(), ...row});
@@ -27,7 +32,7 @@ export function summary(n = 10) {
   const slice = rows.slice(-n);
   const lines = slice.map(r =>
     `[${r.timestamp}] ${r.actor} (r${r.round}${r.disposition ? `, ${r.disposition}` : ""})` +
-    ` → ${r.target ?? "—"} | ${r.actions} action(s), ${r.feet} ft${r.errors ? " | ⚠ " + r.errors : ""}`);
+    ` → ${r.target ?? "—"} | ${r.actions} action(s), ${r.feet} ft${r.errors ? " | ⚠ " + r.errors : ""}${r.timedOut ? " | ⏱ TIMED OUT" : ""}`);
   console.log(`%c[melting-pot] AI trace — last ${slice.length} turn(s)`, "color: #b5651d; font-weight: bold;\n" + lines.join("\n"));
   return lines;
 }
