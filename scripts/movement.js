@@ -121,12 +121,15 @@ export function standCell(selfCell, targetCell, selfDoc, targetDoc = null) {
   const skip = targetDoc ? [targetDoc] : [];
   const size = compat.gridInfo().size;
   return ringAround(selfCell, 1)
-    .filter(c => !sameCell(c, targetCell) && !isOccupied(c, selfDoc, skip))
+    .filter(c => (!targetCell || !sameCell(c, targetCell)) && !isOccupied(c, selfDoc, skip))
     .filter(c => !wallBetween(selfDoc, selfCell, c, size)) // no shuffling through walls
     // Euclidean (not the module's Chebyshev cellDistance) so "toward the target"
-    // prefers the straight step over a diagonal tie
-    .sort((a, b) => (Math.hypot(a.col - targetCell.col, a.row - targetCell.row)
-      - Math.hypot(b.col - targetCell.col, b.row - targetCell.row)))[0] ?? null;
+    // prefers the straight step over a diagonal tie; without a target every step
+    // ties and ring order decides.
+    .sort((a, b) => (targetCell
+      ? (Math.hypot(a.col - targetCell.col, a.row - targetCell.row)
+        - Math.hypot(b.col - targetCell.col, b.row - targetCell.row))
+      : 0))[0] ?? null;
 }
 
 /**
@@ -197,7 +200,9 @@ function nearestSafeCell(cell, selfDoc, skipDocs, avoid) {
  * If the goal is unreachable, returns the closest reachable cell to the goal
  * instead — best effort, so actors still advance. `avoid` marks cells feared
  * (AOE threats): BFS never crosses them except onto the goal itself.
- * @returns {{cell: {col: number, row: number}|null, reached: boolean}}
+ * @returns {{cell: {col: number, row: number}|null, reached: boolean,
+ *            path: {col: number, row: number}[]}} `path` is the full route from
+ *            the first step after self to the returned cell (empty when lost).
  */
 export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc, avoid = null) {
   const g = compat.gridInfo();
@@ -244,7 +249,25 @@ export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc
   }
   const reached = (bestDist < 0.5);
   const hop = path[Math.min(maxHopCells, path.length) - 1] ?? null;
-  return {cell: hop, reached};
+  return {cell: hop, reached, path};
+}
+
+/**
+ * The farthest cell along a BFS path (capped at maxHopCells steps) whose
+ * straight-line distance from the start still fits the remaining stride budget.
+ * Straight-line is the right measure — that is the displacement the engine books.
+ * Prefixes may zigzag, so every cell is measured individually and the last one
+ * inside the budget wins. Null when even the first step is unaffordable.
+ */
+function hopWithinBudget(path, selfCell, maxHopCells, budgetFeet, distance) {
+  const maxCells = budgetFeet / distance;
+  let hop = null;
+  const n = Math.min(maxHopCells, path.length);
+  for ( let i = 0; i < n; i++ ) {
+    const c = path[i];
+    if ( Math.hypot(c.col - selfCell.col, c.row - selfCell.row) <= maxCells ) hop = c;
+  }
+  return hop;
 }
 
 /* -------------------------------------------- */
@@ -259,7 +282,10 @@ export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc
  *                           that is only an identity (the hidden token's live position
  *                           must not influence the route)
  * @param {number} budgetFeet remaining repositioning budget this turn
- * @returns {Promise<{moved: number, reason: string}>} moved feet (0 when no move happened)
+ * @returns {Promise<{moved: number, verticalFt: number, reason: string}>}
+ *   `moved` is PLANAR feet booked against the stride budget (0 when no move
+ *   happened); `verticalFt` is the elevation delta, reported separately so
+ *   vertical progress never inflates booked distance.
  */
 export async function moveTowards(snap, plan, budgetFeet) {
   const selfDoc = snap.self;
@@ -268,7 +294,7 @@ export async function moveTowards(snap, plan, budgetFeet) {
 
   if ( !compat.isSquareGrid() ) {
     debug("movement: no square grid, skipping");
-    return {moved: 0, reason: "no-grid"};
+    return {moved: 0, verticalFt: 0, reason: "no-grid"};
   }
 
   // AOE threat memory (M13): persistent spell regions and hazards are feared —
@@ -287,10 +313,13 @@ export async function moveTowards(snap, plan, budgetFeet) {
 
   // De-overlap: if our token is visually stacked on another creature (not the
   // target), slide to the nearest free cell first — this un-stacks pre-placed
-  // overlaps on the first turn.
+  // overlaps on the first turn. The slide is real movement: it must fit the
+  // remaining stride budget, and a budget that cannot pay for it falls through
+  // to the normal (budget-aware) behavior instead of booking an overrun.
   if ( isOverlapping(selfDoc, targetDoc) ) {
     const free = nearestFreeCell(selfCell, selfDoc, [targetDoc, ...stackMatesOf(selfDoc, targetDoc)]);
-    if ( free && !sameCell(free, selfCell) ) {
+    const slideFt = free ? Math.hypot(free.col - selfCell.col, free.row - selfCell.row) * distance : Infinity;
+    if ( free && !sameCell(free, selfCell) && (slideFt <= budgetFeet) ) {
       const destination = cellCenter(free, size);
       debug(`movement: de-overlap from (${selfCenter.x},${selfCenter.y}) → cell ${JSON.stringify(free)}`);
       const before = tokenCenter(selfDoc);
@@ -299,18 +328,24 @@ export async function moveTowards(snap, plan, budgetFeet) {
       const after = tokenCenter(selfDoc);
       const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
       await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
-      return {moved, reason: moved > 0 ? "moved" : "blocked"};
+      return {moved, verticalFt: 0, reason: moved > 0 ? "moved" : "blocked"};
     }
   }
 
   // Stand-up shuffle: any movement stands a prone actor up, so the "stand" plan
   // needs just one free adjacent cell — prefer stepping toward the target. When
   // boxed in, report no progress so the turn falls through to attacking prone.
+  // The step is real movement and must fit the remaining stride budget.
   if ( plan.reason === "stand" ) {
     const free = standCell(selfCell, targetCell, selfDoc, targetDoc);
     if ( !free ) {
       debug("movement: stand-up blocked (boxed in)");
-      return {moved: 0, reason: "no-room"};
+      return {moved: 0, verticalFt: 0, reason: "no-room"};
+    }
+    const stepFt = Math.hypot(free.col - selfCell.col, free.row - selfCell.row) * distance;
+    if ( stepFt > budgetFeet ) {
+      debug(`movement: stand-up step costs ${stepFt.toFixed(1)}ft, only ${budgetFeet}ft remain — staying down`);
+      return {moved: 0, verticalFt: 0, reason: "no-budget"};
     }
     const destination = cellCenter(free, size);
     const before = tokenCenter(selfDoc);
@@ -319,14 +354,14 @@ export async function moveTowards(snap, plan, budgetFeet) {
     const after = tokenCenter(selfDoc);
     const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
     await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
-    return {moved, reason: moved > 0 ? "moved" : "blocked"};
+    return {moved, verticalFt: 0, reason: moved > 0 ? "moved" : "blocked"};
   }
 
   // Already in the desired position?
   const desiredRange = plan.desiredRange ?? 0;
   if ( plan.target && plan.profile.prefersRanged
     && (plan.target.distanceFeet <= desiredRange * 1.1) ) {
-    return {moved: 0, reason: "in-standoff"};
+    return {moved: 0, verticalFt: 0, reason: "in-standoff"};
   }
 
   // Goal selection: a pursuit plan walks straight to its remembered cell; a
@@ -344,25 +379,38 @@ export async function moveTowards(snap, plan, budgetFeet) {
 
   if ( !goalCell || sameCell(goalCell, selfCell) ) {
     debug(`movement: no goal (goal=${JSON.stringify(goalCell)}, self=${JSON.stringify(selfCell)}, target=${JSON.stringify(targetCell)})`);
-    return {moved: 0, reason: "no-goal"};
+    return {moved: 0, verticalFt: 0, reason: "no-goal"};
   }
 
   // Route to the goal: a single move is capped by Foundry's own per-move speed,
   // so for long transits hop along a BFS path over free cells (around blockers).
   // A wall between us and a near goal gets the same BFS treatment — it re-routes
   // around the wall, or lands on the closest reachable cell.
-  const budgetCells = Math.max(Math.floor(budgetFeet / distance), 1);
+  // The hop must fit the REMAINING budget: floor (never round up) the affordable
+  // cell count, and clamp the path walk to it — diagonal steps cost √2 cells, so
+  // an unclamped hop could book past the budget that is left.
+  const budgetCells = Math.floor(budgetFeet / distance);
+  if ( budgetCells < 1 ) {
+    debug(`movement: remaining budget ${budgetFeet}ft is under one cell (${distance}ft) — no move`);
+    return {moved: 0, verticalFt: 0, reason: "no-budget"};
+  }
   const maxHopCells = Math.min(budgetCells, 18); // stay under Foundry's per-move speed cap
   const goalDist = Math.hypot(goalCell.col - selfCell.col, goalCell.row - selfCell.row);
+  // A directly reachable goal is within maxHopCells ≤ budgetCells, so its straight
+  // line never exceeds budgetFeet — no clamp needed on this branch.
   let destinationCell = goalCell;
   if ( (goalDist > maxHopCells) || wallBetween(selfDoc, selfCell, goalCell, size) ) {
     let step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc, avoidThreat);
     if ( !step.cell && avoidThreat ) step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc); // singed beats frozen
     if ( !step.cell ) {
       debug("movement: no path toward goal (best effort failed)");
-      return {moved: 0, reason: "no-path"};
+      return {moved: 0, verticalFt: 0, reason: "no-path"};
     }
-    destinationCell = step.cell;
+    destinationCell = hopWithinBudget(step.path ?? [step.cell], selfCell, maxHopCells, budgetFeet, distance);
+    if ( !destinationCell ) {
+      debug(`movement: next hop exceeds the remaining ${budgetFeet}ft budget — no move`);
+      return {moved: 0, verticalFt: 0, reason: "no-budget"};
+    }
   }
   let destination = cellCenter(destinationCell, size);
   debug(`movement: goal=${JSON.stringify(goalCell)} dest=(${Math.round(destination.x)},${Math.round(destination.y)}) budget=${budgetFeet}ft from=(${selfCenter.x},${selfCenter.y})`);
@@ -385,25 +433,29 @@ export async function moveTowards(snap, plan, budgetFeet) {
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y, elevation ?? {});
   await delay(TUNING.movement.commitSettleMs);
   const after = tokenCenter(selfDoc);
-  // 3D displacement: planar movement plus the elevation delta — descending from a
-  // roof or climbing toward a foe is real progress toward engagement and must
-  // count against the stride budget like planar feet do.
+  // Split the accounting: `moved` is PLANAR displacement only — that is what the
+  // engine books against the stride budget and sums into the trace `feet` column.
+  // The elevation delta rides along as `verticalFt` so the trace can report it
+  // without inflating booked distance (folding it in used to book a descending
+  // drake √(planar²+vertical²) — up to 2× the ground it actually covered).
   const planarFt = Math.hypot(after.x - before.x, after.y - before.y) / size * distance;
   let elevDelta = Number(selfDoc.elevation ?? 0) - elevBefore;
-  let moved = Math.round(Math.hypot(planarFt, elevDelta));
+  let moved = Math.round(planarFt);
+  let verticalFt = elevDelta;
   if ( (moved <= 0) && !completed && elevation ) {
     // Horizontally wedged (crowds, walls): a vertical-only waypoint can still
-    // climb or descend toward the target's height — that alone is engagement progress
+    // climb or descend toward the target's height. That is real engagement
+    // progress, but it is vertical only — reported through verticalFt, never
+    // booked as planar feet against the stride budget.
     await compat.changeTokenElevation(selfDoc, elevation.elevation);
     await delay(TUNING.movement.commitSettleMs);
-    elevDelta = Number(selfDoc.elevation ?? 0) - elevBefore;
-    moved = Math.round(Math.abs(elevDelta));
+    verticalFt = Number(selfDoc.elevation ?? 0) - elevBefore;
   }
-  if ( (moved <= 0) && !completed ) return {moved: 0, reason: "blocked"};
-  debug(`movement: moved ${moved} ft → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
+  if ( (moved <= 0) && !completed ) return {moved: 0, verticalFt, reason: "blocked"};
+  debug(`movement: moved ${moved} ft (vertical ${Math.round(verticalFt)} ft) → dest (${Math.round(destination.x)}, ${Math.round(destination.y)})`);
   // Walk-time pacing so the turn reads like a creature moving, not a teleport
-  await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase + Math.round(moved) * TUNING.movement.walkPacePerFoot));
-  return {moved, reason: "moved"};
+  await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase + moved * TUNING.movement.walkPacePerFoot));
+  return {moved, verticalFt, reason: "moved"};
 }
 
 function pxToFeet(px, size, distance) {

@@ -4,7 +4,7 @@ import {test, describe} from "node:test";
 import assert from "node:assert/strict";
 import {makeActor, makeCombat, makeToken} from "./helpers/mock.mjs";
 
-import {getMemory, recordTargetChoice, sharedCount, grudge, lastTarget, recordLastTarget} from "../scripts/memory.js";
+import {getMemory, recordTargetChoice, sharedCount, grudge, lastTarget, recordLastTarget, recordPlanTarget} from "../scripts/memory.js";
 import {recentHostileAttacker} from "../scripts/attribution.js";
 
 describe("memory: store lifecycle", () => {
@@ -51,6 +51,64 @@ describe("memory: grudges", () => {
     const m = getMemory(c);
     recordLastTarget(m, "hero", "goblin");
     assert.equal(lastTarget(m, "hero"), "goblin");
+  });
+});
+
+describe("memory: plan-target recording", () => {
+  test("recordPlanTarget writes lastTargets/sharedTargets like the attack-plan path", () => {
+    // Reference: what the engine does for attack plans today, recorded by hand.
+    const manual = makeCombat([]);
+    const mManual = getMemory(manual);
+    recordTargetChoice(mManual, "hero", "foe-1");
+    recordLastTarget(mManual, "hero", "foe-1");
+
+    // New path: a plain move plan through recordPlanTarget.
+    const viaPlan = makeCombat([]);
+    const mPlan = getMemory(viaPlan);
+    recordPlanTarget({id: "hero"}, {type: "move", target: {actor: {id: "foe-1"}, tokenDocument: null}});
+
+    assert.equal(mPlan.lastTargets.get("hero"), mManual.lastTargets.get("hero"));
+    assert.deepEqual([...mPlan.sharedTargets.get("foe-1")], [...mManual.sharedTargets.get("foe-1")]);
+    assert.equal(sharedCount(mPlan, "foe-1", "hero"), 0); // own pick never counts against self
+  });
+
+  test("respects pre-existing lastTargets/grudges the same way the attack path does", () => {
+    const manual = makeCombat([]);
+    const mManual = getMemory(manual);
+    mManual.lastTargets.set("hero", "old-foe");
+    mManual.grudges.set("hero", new Map([["old-foe", 12]]));
+    recordTargetChoice(mManual, "hero", "new-foe");
+    recordLastTarget(mManual, "hero", "new-foe");
+
+    const viaPlan = makeCombat([]);
+    const mPlan = getMemory(viaPlan);
+    mPlan.lastTargets.set("hero", "old-foe");
+    mPlan.grudges.set("hero", new Map([["old-foe", 12]]));
+    recordPlanTarget({id: "hero"}, {type: "move", target: {actor: {id: "new-foe"}, tokenDocument: null}});
+
+    assert.equal(mPlan.lastTargets.get("hero"), "new-foe"); // overwritten, same as the attack path
+    assert.equal(mPlan.grudges.get("hero").get("old-foe"), 12); // grudges untouched
+    assert.deepEqual([...mPlan.sharedTargets.get("new-foe")], [...mManual.sharedTargets.get("new-foe")]);
+  });
+
+  test("plans without a usable target are a no-op", () => {
+    const c = makeCombat([]);
+    const m = getMemory(c);
+    const actor = makeActor({name: "Caster"});
+    recordPlanTarget(actor, {type: "attack", actionId: "spell.x", target: null});
+    recordPlanTarget(actor, {type: "filler", actionId: "defend"});
+    recordPlanTarget(null, {type: "move", target: {actor: {id: "foe"}}});
+    assert.equal(m.lastTargets.size, 0);
+    assert.equal(m.sharedTargets.size, 0);
+  });
+
+  test("feeds pickTarget's persistenceBonus for non-attacking actors", () => {
+    const c = makeCombat([]);
+    const actor = makeActor({name: "Guardian"});
+    const foeB = makeActor({name: "FoeB", disposition: 1});
+    recordPlanTarget(actor, {type: "move", target: {actor: foeB, tokenDocument: null}});
+    const m = getMemory(c);
+    assert.equal(lastTarget(m, actor.id), foeB.id); // the mover's chase target is remembered
   });
 });
 

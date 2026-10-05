@@ -2,10 +2,12 @@
 import "./helpers/mock.mjs";
 import {test, describe, beforeEach} from "node:test";
 import assert from "node:assert/strict";
-import {makeActor, makeSpell, makeEnemyEntry, makeToken, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
+import {makeActor, makeSpell, makeEnemyEntry, makeToken, makeCombat, resetWorld, canvasState, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 import {standardActions, makeSnapshot} from "./helpers/world.mjs";
 
 import {decide} from "../scripts/decision.js";
+import {pickTarget} from "../scripts/targeting.js";
+import {getMemory, recordPlanTarget} from "../scripts/memory.js";
 
 function actorWith(opts = {}) {
   const actor = makeActor({
@@ -215,5 +217,136 @@ describe("decision: edge-based melee reach", () => {
     entry.tokenDocument = foeToken.document ?? foeToken;
     const plan = decide(actor, makeSnapshot(actor, [entry]), {budgetFeet: 48, rejected: new Set(), memory: {buffsUsed: new Set()}});
     assert.equal(plan.type, "attack"); // not "move" — the strike is in reach
+  });
+});
+
+/* -------------------------------------------- */
+/*  Cross-level transition resolution           */
+/* -------------------------------------------- */
+
+function addStairs({x = 500, y = 1000, levels = []} = {}) {
+  canvasState.scene.regions.push({
+    name: `Stairs@${x}`,
+    levels,
+    behaviors: {contents: [{type: "changeLevel", disabled: false}]},
+    shapes: [{type: "rectangle", x, y, width: 400, height: 40}]
+  });
+}
+
+/** Cross-level enemy entry; levelId defaults to unknown (null) like a token
+ *  that carries no level metadata — the shape that dead-ended the live guardian. */
+function crossLevelEnemy(name, distance, {levelId = null, vertical = 50} = {}) {
+  const entry = enemyAt(name, distance);
+  entry.levelId = levelId;
+  entry.elevation = vertical;
+  entry.sameLevel = false;
+  entry.verticalDeltaFt = vertical;
+  entry.tokenDocument = null;
+  return entry;
+}
+
+function crossLevelContext() {
+  return {budgetFeet: 60, rejected: new Set(), memory: {buffsUsed: new Set()}};
+}
+
+describe("decision: cross-level transition resolution", () => {
+  beforeEach(() => resetWorld());
+
+  test("(a) an empty-levels transition resolves the destination from the target's level", () => {
+    const actor = actorWith();
+    addStairs({x: 500, y: 1000, levels: []}); // serves every level
+    const enemy = crossLevelEnemy("Upstairs", 30, {levelId: "upper"});
+    const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: "lower"};
+    const plan = decide(actor, snap, crossLevelContext());
+    assert.equal(plan.type, "move"); // not a defend filler
+    assert.equal(plan.reason, "level");
+    assert.equal(plan.transition.destinationLevelId, "upper");
+  });
+
+  test("a transition that only serves the actor's own level is skipped for one that leads elsewhere", () => {
+    const actor = actorWith();
+    addStairs({x: 500, y: 1000, levels: ["lower"]});        // nearest — but leads nowhere but home
+    addStairs({x: 2000, y: 1000, levels: ["lower", "upper"]}); // farther — actually usable
+    const enemy = crossLevelEnemy("Upstairs", 30, {levelId: null});
+    const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: "lower"};
+    const plan = decide(actor, snap, crossLevelContext());
+    assert.equal(plan.type, "move"); // the nearest unusable transition must not dead-end into defend
+    assert.equal(plan.reason, "level");
+    assert.equal(plan.transition.destinationLevelId, "upper");
+    assert.equal(plan.transition.x, 2200); // took the farther, useful transition
+  });
+
+  test("when no transition names a destination at all, the filler defends", () => {
+    const actor = actorWith();
+    addStairs({x: 500, y: 1000, levels: ["lower"]}); // only serves the level the actor stands on
+    const enemy = crossLevelEnemy("Upstairs", 30, {levelId: null});
+    const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: "lower"};
+    const plan = decide(actor, snap, crossLevelContext());
+    assert.equal(plan.type, "filler"); // genuinely nothing to move to
+    assert.equal(plan.actionId, "defend");
+  });
+
+  test("elevation-only difference (both tokens level-less) approaches and climbs instead of defending", () => {
+    // Live stalemate: hovering fliers 20ft up on an elevation-banded scene where
+    // no token carries a level id. sameLevel false from the elevation delta alone
+    // must NOT trigger the level-transition hunt — nothing can reach, so the old
+    // gate dead-ended both sides into "Defend Self" forever.
+    const actor = actorWith();
+    const enemy = enemyAt("Hovering Drakeling", 30);
+    enemy.levelId = null;      // both tokens level-less
+    enemy.sameLevel = false;   // inflated by the 20ft elevation delta
+    enemy.elevation = 20;
+    enemy.verticalDeltaFt = 20;
+    const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: null};
+    const plan = decide(actor, snap, crossLevelContext());
+    assert.equal(plan.type, "move"); // not the defend filler
+    assert.equal(plan.reason, "attack"); // the elevation-aware approach branch
+    assert.equal(plan.desiredElevation, 20); // climbs toward the flier
+  });
+
+  test("elevation-only difference never hunts stairs even when a transition exists", () => {
+    const actor = actorWith();
+    addStairs({x: 500, y: 1000, levels: ["lower", "upper"]}); // exists, but no level names a side of this fight
+    const enemy = enemyAt("Hovering Drakeling", 30);
+    enemy.levelId = null;
+    enemy.sameLevel = false;
+    enemy.elevation = 20;
+    enemy.verticalDeltaFt = 20;
+    const snap = {...makeSnapshot(actor, [enemy], {selfToken: null}), selfLevelId: null};
+    const plan = decide(actor, snap, crossLevelContext());
+    assert.equal(plan.type, "move");
+    assert.notEqual(plan.reason, "level"); // no stair hunt for an elevation-only gap
+    assert.equal(plan.desiredElevation, 20);
+  });
+});
+
+/* -------------------------------------------- */
+/*  Target persistence for non-attacking actors */
+/* -------------------------------------------- */
+
+describe("decision: target persistence for non-attacking actors", () => {
+  beforeEach(() => resetWorld());
+
+  test("(b) after recordPlanTarget feeds a move plan, pickTarget returns the same target", () => {
+    const combat = makeCombat([]);
+    const actor = actorWith();
+    const foeA = enemyAt("FoeA", 10);
+    const foeB = enemyAt("FoeB", 10);
+    const enemies = [foeA, foeB];
+    const profile = {finishWeight: 0, distanceWeight: 0, flankWeight: 0, defendBias: 0.3};
+    const memory = getMemory(combat);
+
+    // Step 1: two equidistant, unwounded enemies — the pick is a stable tie-break.
+    const first = pickTarget(enemies, profile, {memory, actorId: actor.id});
+    assert.equal(first.actor.name, "FoeA");
+
+    // The actor MOVES toward FoeB (no attack plan). The engine records the plan's
+    // target through memory.recordPlanTarget — the persistence channel that used
+    // to be attack-only.
+    recordPlanTarget(actor, {type: "move", target: foeB});
+
+    // Step 2: same candidate set — the recorded chase target must now win.
+    const second = pickTarget(enemies, profile, {memory, actorId: actor.id});
+    assert.equal(second.actor.name, "FoeB");
   });
 });

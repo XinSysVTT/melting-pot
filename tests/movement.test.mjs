@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {makeActor, makeToken, canvasState, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 
 import {engageCell, standoffCell, fleeCell, nearestFreeCell, rotationTowards, approachStep, standCell, moveTowards} from "../scripts/movement.js";
+import {TUNING} from "../scripts/tuning.js";
 
 const size = () => canvasState.size;
 const distance = () => canvasState.distance;
@@ -235,6 +236,138 @@ describe("movement: blocked-approach safety", () => {
     const result = await moveTowards(
       {self: selfDoc, selfToken},
       plan, 48);
-    assert.deepEqual(result, {moved: 0, reason: "blocked"});
+    assert.deepEqual(result, {moved: 0, verticalFt: 0, reason: "blocked"});
+  });
+});
+
+describe("movement: stride budget accounting", () => {
+  beforeEach(() => resetWorld());
+
+  // Walk-pace/settle delays only slow the mock down — zero them here. This runs
+  // last in the file, and node:test executes describes in declaration order.
+  TUNING.movement.commitSettleMs = 0;
+  TUNING.movement.walkPaceBase = 0;
+  TUNING.movement.walkPacePerFoot = 0;
+
+  // A token document whose move() actually displaces it (waypoints are the
+  // TOP-LEFT corner, matching the v14 geometry model) and applies elevation.
+  function mobileToken(actor, x, y) {
+    const doc = makeToken(actor, {x, y});
+    doc.move = async (waypoint) => {
+      doc.x = waypoint.x;
+      doc.y = waypoint.y;
+      if ( Object.prototype.hasOwnProperty.call(waypoint, "elevation") ) doc.elevation = waypoint.elevation;
+      return true;
+    };
+    return doc;
+  }
+
+  function pursuePlan(goalCell) {
+    return {
+      type: "move", target: null,
+      profile: {prefersRanged: false, standoffPct: 0},
+      reason: "pursue", desiredRange: 0, goalCell
+    };
+  }
+
+  function planarFtMoved(doc, before) {
+    return Math.hypot(doc.x - before.x, doc.y - before.y) / canvasState.size * canvasState.distance;
+  }
+
+  test("(a) a hop with elevation change books planar feet and reports verticalFt separately", async () => {
+    const actor = makeActor({name: "Climber", hp: [70, 70]});
+    const selfDoc = mobileToken(actor, 1000, 1000); // cell (50,50) center
+    selfDoc.elevation = 0;
+    const foe = makeActor({name: "Foe", hp: [100, 100], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const foeDoc = mobileToken(foe, 1060, 1000); // cell (53,50) center
+    const entry = {
+      actor: foe, tokenDocument: foeDoc, token: null,
+      disposition: TOKEN_DISPOSITIONS.HOSTILE, distanceFeet: 3, healthPct: 1,
+      incapacitated: false, cell: {col: 53, row: 50}, elevation: 20,
+      levelId: null, sameLevel: true, verticalDeltaFt: 20, sightBlocked: false
+    };
+    const plan = {
+      type: "move", target: entry,
+      profile: {prefersRanged: false, standoffPct: 0},
+      reason: "attack", desiredRange: 0,
+      desiredElevation: 20 // climb toward the foe's height while approaching
+    };
+    const before = {x: selfDoc.x, y: selfDoc.y};
+    const result = await moveTowards({self: selfDoc, selfToken: null}, plan, 60);
+
+    assert.equal(result.reason, "moved");
+    const planarFt = planarFtMoved(selfDoc, before);
+    assert.ok(planarFt > 0, "the hop should have moved the token");
+    assert.equal(result.moved, Math.round(planarFt)); // booked = planar displacement only
+    assert.equal(result.verticalFt, 20);              // elevation delta reported separately
+    assert.equal(selfDoc.elevation, 20);
+    // The old accounting folded the vertical in (hypot) — guard against regression:
+    assert.ok(result.moved < Math.round(Math.hypot(planarFt, 20)));
+  });
+
+  test("(b) total booked feet across a turn never exceeds the stride budget", async () => {
+    const actor = makeActor({name: "Marcher", hp: [70, 70]});
+    const selfDoc = mobileToken(actor, 1000, 1000);
+    const plan = pursuePlan({col: 80, row: 50}); // far goal — several hops
+    // Engine-style loop over the remaining budget. 2.5ft affords exactly one
+    // 2-cell hop; the sub-cell remainder (0.5ft) must NOT buy another cell.
+    let budget = 2.5;
+    let total = 0;
+    for ( let i = 0; i < 10; i++ ) {
+      if ( budget <= 0 ) break;
+      const remaining = budget;
+      const result = await moveTowards({self: selfDoc, selfToken: null}, plan, budget);
+      if ( result.moved <= 0 ) break;
+      assert.ok(result.moved <= remaining, `hop booked ${result.moved}ft against ${remaining}ft remaining`);
+      total += result.moved;
+      budget -= result.moved;
+    }
+    assert.ok(total <= 2.5, `turn booked ${total}ft against a 2.5ft stride budget`);
+  });
+
+  test("(c) the final hop clamps to the remaining budget (no overshoot past budget)", async () => {
+    const actor = makeActor({name: "Stepper", hp: [70, 70]});
+    const selfDoc = mobileToken(actor, 1000, 1000);
+    // Diagonal goal 2 cells away: its straight line is 2.83ft — a 2ft budget
+    // cannot pay for landing on it, so the hop must stop short of the goal.
+    const plan = pursuePlan({col: 52, row: 52});
+    const before = {x: selfDoc.x, y: selfDoc.y};
+    const result = await moveTowards({self: selfDoc, selfToken: null}, plan, 2);
+
+    const planarFt = planarFtMoved(selfDoc, before);
+    assert.ok(planarFt <= 2 + 1e-9, `hop displaced ${planarFt.toFixed(2)}ft against a 2ft budget`);
+    assert.ok(result.moved <= 2, `booked ${result.moved}ft against a 2ft budget`);
+  });
+
+  test("de-overlap respects the remaining budget", async () => {
+    // Off-grid self (center 1015,1015) so a nearby creature can block the seed
+    // cell without being a stack mate — that is what makes the slide branch fire.
+    const actor = makeActor({name: "Stacked", hp: [70, 70]});
+    const selfDoc = mobileToken(actor, 1005, 1005);
+    const mate = makeActor({name: "Mate", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    mobileToken(mate, 1005, 1005); // stacked exactly on self → overlap detected
+    const blocker = makeActor({name: "Blocker", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    mobileToken(blocker, 980, 980); // center (990,990): 1.41 cells from the seed cell's center (occupied), 1.77 from self (not a mate)
+    const foe = makeActor({name: "Foe", hp: [100, 100], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const foeDoc = mobileToken(foe, 1060, 1000);
+    const plan = {
+      type: "move", target: {actor: foe, tokenDocument: foeDoc},
+      profile: {prefersRanged: false, standoffPct: 0},
+      reason: "attack", desiredRange: 0
+    };
+    const result = await moveTowards({self: selfDoc, selfToken: null}, plan, 0);
+    assert.equal(result.moved, 0); // exhausted budget buys no un-stacking slide
+  });
+
+  test("stand-up shuffle respects the remaining budget", async () => {
+    const actor = makeActor({name: "Prone", hp: [70, 70]});
+    const selfDoc = mobileToken(actor, 1000, 1000);
+    const plan = {
+      type: "move", target: null,
+      profile: {prefersRanged: false, standoffPct: 0},
+      reason: "stand", desiredRange: 0
+    };
+    const result = await moveTowards({self: selfDoc, selfToken: null}, plan, 0);
+    assert.equal(result.moved, 0); // no budget, no shuffle
   });
 });

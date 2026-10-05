@@ -169,24 +169,42 @@ export function decide(actor, snap, ctx) {
     return {type: "attack", actionId: chosen.id, label: chosen.name ?? chosen.id, target};
   }
 
-  // 5.5 Verticality: the target lives on another level and nothing in the pool can
+  // 5.5 Verticality: the target lives on another LEVEL and nothing in the pool can
   //     reach it from here — head for the nearest level transition that serves the
-  //     target's level instead of clawing at the wall beneath them. Wavering
-  //     combatants refuse to go stair-hunting; with no transition available there is
-  //     nothing sensible left but to defend.
-  if ( (target.sameLevel === false) && !chosen && !wavering ) {
+  //     target's level instead of clawing at the wall beneath them. A mere
+  //     ELEVATION difference is not a level change: hovering fliers and
+  //     elevation-banded scenes (level ids equal, or both unset) are engaged by
+  //     the elevation-aware approach below — hunting stairs for them stranded
+  //     whole encounters in defend-forever. Wavering combatants refuse to go
+  //     stair-hunting; with no transition available there is nothing sensible
+  //     left but to defend.
+  const selfLevelId = b.snap.selfLevelId ?? null;
+  const targetLevelId = target.levelId ?? null;
+  // Genuine level mismatch: the tokens name different levels, or exactly one of
+  // them names a level at all. Equal ids (including both unset) with differing
+  // elevation never take the stairs — the approach branch climbs or descends.
+  const levelMismatch = (targetLevelId !== selfLevelId)
+    && ((targetLevelId !== null) || (selfLevelId !== null));
+  if ( levelMismatch && !chosen && !wavering ) {
     const selfCenter = tokenCenter(b.snap.self);
     let transition = null;
+    let destinationLevelId = null;
     let bestDist = Infinity;
     for ( const t of compat.levelTransitions() ) {
+      // A fixed level list must include the target's level when the target names
+      // one; an empty list serves every level (compat.levelTransitions) and is
+      // always a candidate.
       if ( t.levels.length && (target.levelId && !t.levels.includes(target.levelId)) ) continue;
+      // Resolve where this transition would actually take us: the target's level
+      // when it names one, otherwise a served level other than the one we stand
+      // on. A transition that resolves to nothing cannot be used — keep looking
+      // instead of dead-ending on the nearest stairs that lead nowhere.
+      const resolved = target.levelId ?? t.levels.find(l => (l !== selfLevelId)) ?? null;
+      if ( !resolved || (resolved === selfLevelId) ) continue;
       const d = Math.hypot(t.x - selfCenter.x, t.y - selfCenter.y);
-      if ( d < bestDist ) { bestDist = d; transition = t; }
+      if ( d < bestDist ) { bestDist = d; transition = t; destinationLevelId = resolved; }
     }
-    const destinationLevelId = transition
-      ? (target.levelId ?? transition.levels.find(l => (l !== b.snap.selfLevelId)) ?? null)
-      : null;
-    if ( transition && destinationLevelId && (destinationLevelId !== b.snap.selfLevelId) ) {
+    if ( transition && destinationLevelId && (destinationLevelId !== selfLevelId) ) {
       debug("decision: move (seek level transition →", transition.name, ")");
       return {
         type: "move", target, profile: b.profile, reason: "level", desiredRange: 0,

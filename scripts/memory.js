@@ -60,6 +60,28 @@ export function recordLastTarget(memory, actorId, targetActorId) {
   if ( memory && targetActorId ) memory.lastTargets.set(actorId, targetActorId);
 }
 
+/**
+ * Record the target of ANY plan that bears one — attack, move, or flee. The
+ * engine calls this for every plan.target-bearing plan, so actors that chase or
+ * reposition without attacking (guardians, pursuers) write memory too and
+ * persistenceBonus can stabilize their target picks instead of letting them
+ * re-roll between equidistant enemies every step.
+ *
+ * Semantics are exactly the attack-plan recording path: sharedTargets gains the
+ * actor for this round (recordTargetChoice) and lastTargets pins the choice for
+ * the next pick (recordLastTarget). Plans without a usable target are a no-op,
+ * and the store comes from the active combat, so per-combat/round resets apply.
+ * @param {CrucibleActor} actor  the acting actor
+ * @param {object} plan          a decision plan; only plan.target matters
+ */
+export function recordPlanTarget(actor, plan) {
+  const targetActorId = plan?.target?.actor?.id;
+  if ( !actor?.id || !targetActorId ) return;
+  const memory = getMemory(game.combat);
+  recordTargetChoice(memory, actor.id, targetActorId);
+  recordLastTarget(memory, actor.id, targetActorId);
+}
+
 /* -------------------------------------------- */
 /*  Last-known positions (hidden-target pursuit) */
 /* -------------------------------------------- */
