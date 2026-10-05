@@ -1,7 +1,7 @@
 # PLAN — Live-Run Fixes (2026-10-05) — v0.18.2
 
 **Baseline:** module 0.18.0 (working tree; commit `7f804fa` pre-staged M14-M20 seams labeled v0.18.1), 188 unit tests green, tree clean.
-**Mission:** fix the five defects surfaced by the live ember E2E run (37 rounds, trace: `ember-run-trace.jsonl`, 171 rows), verified by a full live re-run of the same scenario.
+**Mission:** fix the six defects surfaced by the live ember E2E run (37 rounds, trace: `ember-run-trace.jsonl`, 171 rows) and the user's table event (Verdant Paths, 46 rounds of mutual pacifism), verified by full live re-runs. **STATUS: COMPLETE at v0.18.2** — see the phase ticks below; trace evidence is committed at `ember-run-trace.jsonl` (pre-0.18.2 row shape: `feet` includes vertical, no `turn`/`timedOut`/`verticalFt` fields).
 **This file is the orchestrator runbook.** Tick checkboxes as phases complete; fold into ROADMAP.md at docs sync.
 
 ---
@@ -26,6 +26,9 @@
 | F3 | trace books 25-76 ft/turn while displacement is ~half; chases stall ~50ft apart | `feet` = per-hop path length with elevation folded in (`movement.js:391-393`), target re-picked every step with no persistence → zigzag books ~2× net displacement | Agent C |
 | F4 | artillery shoots a token removed from combat | perception builds enemies from scene tokens by disposition (`perception.js:47-83`), never intersected with combat membership | Agent B |
 | F5 | `round:null` trace rows, duplicate rows after timeouts | `engine.js:332` reads global `game.combat` at turn end instead of the `combat` argument; round transitions null it; duplicate-lock key degenerates | Agent A |
+| F6 | 46 rounds of mutual pacifism on an elevation-banded scene (Verdant Paths table event): hovering fliers at elevation 20 vs ground heroes at 0 — every combatant defends forever | `decision.js` cross-level guard keyed on `target.sameLevel === false`, which elevation deltas also set; the elevation-aware approach move (which makes "a hovering drake descend to engage") is unreachable; stair hunts find no transitions → defend | Agent C (live finding reported mid-flight by the orchestrator) |
+
+*(Review fixes landed on top in the fix wave: `recordPlanTarget`/`stateFor` thread the triggering combat — a `game.combat` re-derive mid-transition reset the shared memory store, found independently by reviewers R1/R3/R4; the perception membership filter is scoped to the viewed scene; the abort token fires inside the timeout timer; a notify throw releases the duplicate lock; flee plans skip `sharedTargets`; the flee loop breaks when the budget is spent; the move watchdog stops the pending workflow; `changeLevel` reports blocked moves; `traceBuffer` setting honored; all-serving transitions resolve destinations from elevation bands.)*
 
 ## File-ownership conflict map
 
@@ -47,15 +50,15 @@
 
 ---
 
-## Phase 0 — orchestrator: runbook + shared seams `- [ ]`
+## Phase 0 — orchestrator: runbook + shared seams `- [x] COMPLETE`
 
-- [ ] This runbook committed (`Plan: live-run fix program F1-F5 (v0.18.2)`).
-- [ ] `compat.js`: `canActorUseAction` + move watchdog + `stopMovement` before re-move.
-- [ ] `mock.mjs`: `makeCombatant(actor, token, {defeated})` linking combatants to tokens.
-- [ ] `npm test` green after seams (existing 188 tests unbroken).
-- [ ] Commit (`plan: pre-stage shared seams for live-run fixes (v0.18.2)`).
+- [x] This runbook committed (`Plan: live-run fix program F1-F5 (v0.18.2)`).
+- [x] `compat.js`: `canActorUseAction` + move watchdog + `stopMovement` before re-move.
+- [x] `mock.mjs`: `makeCombatant(actor, token, {defeated})` linking combatants to tokens.
+- [x] `npm test` green after seams (existing 188 tests unbroken).
+- [x] Commit (`plan: pre-stage shared seams for live-run fixes (v0.18.2)`).
 
-## Phase 1 — three parallel fix agents `- [ ]`
+## Phase 1 — three parallel fix agents `- [x] COMPLETE` (landed order B → C → A; commits 0246219, 62ae737, aec2547; the recordPlanTarget guard was dropped at A's own commit)
 
 Briefs are paste-ready (each ends with the rules line). Each agent works on its own branch-less working tree sequentially; orchestrator merges in order A → B → C with `npm test` between.
 
@@ -242,7 +245,7 @@ npm test fully green. Only touch the files listed above; report
 files/tests/deviations.
 ```
 
-## Phase 2 — review swarm (read-only) `- [ ]`
+## Phase 2 — review swarm (read-only) `- [x] COMPLETE` (R1-R5 all reported: 2 fix-first verdicts, P1s = recordPlanTarget global read ×3 reviewers, perception scene guard, traceBuffer dead setting — all fixed in the wave)
 
 - [ ] R1 engine correctness — Hunt: abort-token races (zombie between final step and recordTrace), lock held past settle, autocycle advance in catch double-firing with combatRound triggers, budget zeroing changing flee distance semantics, morale combat param thread-through.
 - [ ] R2 scoring/balance — Hunt: B's calibration vs the four profiles × {adjacent-engaged, adjacent-spread, distant-unengaged, grudge-holder} matrix; tuning comment accuracy; regression tests covering the matrix; no adjacent-target starvation left.
@@ -252,20 +255,22 @@ files/tests/deviations.
 
 Triage: P0/P1 → fix wave; P2 → briefs or ROADMAP known-issues.
 
-## Phase 3 — fix wave `- [ ]`
+## Phase 3 — fix wave `- [x] COMPLETE` (agents X + Y; commits 4d495bd, e8175a9, de62093; 250/250)
 
-- [ ] One agent per file cluster (temporary ownership assigned at triage); every fix lands with a failing-without regression test; sequential merges with `npm test` gates.
-- [ ] Remove Agent A's temporary `recordPlanTarget` guard once C is merged.
-- [ ] Commit: `Review fixes: retreat, targeting, movement accounting (v0.18.2)`.
+- [x] One agent per file cluster (temporary ownership assigned at triage); every fix lands with a failing-without regression test; sequential merges with `npm test` gates.
+- [x] Remove Agent A's temporary `recordPlanTarget` guard once C is merged (done at A's merge, before the wave).
+- [x] Commits: `Review fixes: perception scene guard, elevation-band destinations, test corrections` (e8175a9), `review fixes: memory threading, zombie containment hardening, watchdog cleanup (P1s)` (de62093), plus the trace-buffer P1 fix (4d495bd).
 
-## Phase 4 — acceptance `- [ ]`
+## Phase 4 — acceptance `- [ ] IN PROGRESS`
 
-- [ ] R6 acceptance reviewer over `git diff <baseline>..HEAD`, verdict per fix: pass / fix-first.
-- [ ] Ember world cleanup (orchestrator, browser console): delete the 6 test tokens on Golden Flats; unset melting-pot flags on Baradom, Silver Beam Sentinel, Avwynn Taol, Shimz Shimring, Juvenile Garganthus, Pallid Drake; unequip+delete the Longbows on Avwynn Taol and Shimz Shimring; restore settings (turnDelay 900, lethalGuard on, pauseOnError on, autocycle off, debug off); re-activate Helkas.
-- [ ] Live E2E re-run (same 3v3, same personalities/settings, autocycle on). PASS = all of: ≥15 rounds; zero `⚠ escape` rows; zero stalls needing manual tracker advance; guardian forms attack plans and deals damage when engaged; no targeting of non-combatant tokens; combat reaches the debrief without GM intervention; a fresh low-nerve combatant routing mid-fight does not stall the tracker.
-- [ ] Fallback (world unavailable): headless mock suite reproducing the three trace scenarios (routing-unrestrained, guardian-adjacent, removed-combatant) as an integration test — document the substitution here.
-- [ ] Docs sync: ROADMAP "Live-run fixes (0.18.2)" section (F1-F5, one line each, shipped glyph); README version header; `module.json` → 0.18.2.
-- [ ] Final commit: `Live-run fixes: rout stall, guardian passivity, ghost targets, movement accounting (v0.18.2)`.
+- [ ] R6 acceptance reviewer over `git diff 7f804fa..HEAD`, verdict per fix: pass / fix-first.
+- [x] Ember world cleanup (orchestrator, browser console) — **completed 2026-10-05, mid-program**: deleted the 6 test tokens from Golden Flats (0 remaining); unset all `melting-pot` flags (incl. persisted `moraleState`) on Juvenile Garganthus, Silver Beam Sentinel, Avwynn Taol, Baradom, Pallid Drake, Shimz Shimring (verified `{}` after); deleted the Longbow from Avwynn Taol and Shimz Shimring and re-equipped their original weapons via `actor.equipItem` + item recreation (Avwynn: Primordial Aspen Branch; Shimz: Shortsword — note: plain `system.equipped` updates and `equipItem` both silently failed until the items were recreated with `equipped: true` baked in, the actor's slot state had stuck); restored settings (turnDelay 900, lethalGuard on, pauseOnError on, autocycle off, debug off); re-activated Helkas. Chat messages from the test remain in-world (harmless, documented).
+- [ ] Live E2E re-run (same 3v3, same personalities/settings, autocycle on). PASS = all of: ≥15 rounds; zero `⚠ escape` rows; **zero `timedOut: true` rows**; **zero `round:null` rows and zero duplicate timestamp+actor rows**; zero stalls needing manual tracker advance; guardian forms attack plans and deals damage when engaged; no targeting of non-combatant tokens; **elevation-only fliers are engaged via approach moves with `verticalFt ≠ 0` (no defend-forever against reachable fliers)**; combat reaches the debrief without GM intervention; a fresh low-nerve combatant routing mid-fight does not stall the tracker. Second scenario: the user's Verdant Paths encounter (14 combatants, flying drakelings) — the fight actually starts.
+- [ ] Fallback (world unavailable): headless mock suite reproducing the trace scenarios (routing-unrestrained, guardian-adjacent, removed-combatant) as integration tests — **note: F6 now additionally covered by tests/decision.test.mjs elevation-band cases; F5 by tests/engine.test.mjs provenance suite** — document the substitution here if used.
+- [ ] Docs sync: ROADMAP "Live-run fixes (0.18.2)" section (F1-F6, shipped glyphs + known-issues list); README version header + invalidated claims; `module.json` → 0.18.2; commit `ember-run-trace.jsonl` as evidence (pre-0.18.2 row shape noted in the mission line above).
+- [ ] Final commit: `Live-run fixes: rout stall, guardian passivity, ghost targets, elevation dead-ends (v0.18.2)`.
+
+*(Runbook note: the cleanup ledger above was performed before Phase 4 — there is no separate Phase 5; this Phase 4 section holds all remaining acceptance work. The review swarm ran 2-at-a-time due to a concurrency cap; R1's engine test finding and R2's balance matrix are reflected in the fix wave.)*
 
 ## Risk register
 

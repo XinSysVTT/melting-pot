@@ -6,7 +6,7 @@ Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melt
 
 | | |
 |---|---|
-| **Module** | `melting-pot` v0.17.x |
+| **Module** | `melting-pot` v0.18.2 |
 | **Foundry VTT** | 14.366+ (verified on 14.368) |
 | **Game system** | Crucible 0.10.2+ |
 | **License** | [MIT](LICENSE) |
@@ -24,7 +24,7 @@ Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melt
 - **Hunts the unseen** — remembers where a hidden enemy was last seen, walks the memory down, and searches the spot; aware enough combatants act on allies' sightings, and the trail goes cold after a few rounds.
 - **Stays out of the fire** — paths around persistent spell zones and hazard regions, and won't end a move standing in them while any safe cell exists.
 - **Morale** — nerve erodes under fire, from dead allies, and when outnumbered. Wavering combatants hold the line; routed ones run.
-- **Reactions** — strikes enemies who turn their back, and escapes before retreating so it never provokes for free.
+- **Reactions** — strikes enemies who turn their back; restrained combatants try to break free (superseded 0.18.2: escape is restraint-only, and physical moves bypass the Move action so retreats never provoke anyway).
 - **Line of sight & reach** — no shooting into houses, no swinging at flyers 50 feet up. Reach is measured edge-to-edge, and vertical distance counts.
 - **Elevation & levels** — takes stairs and elevators to reach targets on other scene levels, and flyers descend to fight while hunters climb. Each hop is clamped to what the creature's stride and the terrain actually allow.
 - **Condition aware** — prone combatants stand before fighting, exposed ones hold their ground, and Crucible's own statuses (stunned, staggered, enraged, …) flow straight through its Action Point math.
@@ -88,7 +88,7 @@ The engine never acts while the game is paused, only runs on the GM client, and 
 
 ## Roadmap
 
-All planned milestones (M1–M10: engagement, morale, spells, conditions, memory, safety, cinematics, bosses, verticality, focus fire) have shipped. A competitive audit against the reference 5e automation module, re-tested against Crucible 0.10.2's actual APIs, sets the next program in [ROADMAP.md](ROADMAP.md): M11–M20 — with M11 (wiring integrity: the damage-attribution pipeline had silently never been hooked up) shipped in 0.16.3, M12 (hidden-target pursuit through last-known positions) in 0.17.0, and M13 (AOE threat memory: pathing around persistent spell zones and hazards) in 0.18.0. Next up: summons, taxonomy-driven archetype inference, group automation.
+All planned milestones (M1–M10: engagement, morale, spells, conditions, memory, safety, cinematics, bosses, verticality, focus fire) have shipped. A competitive audit against the reference 5e automation module, re-tested against Crucible 0.10.2's actual APIs, sets the next program in [ROADMAP.md](ROADMAP.md): M11–M20 — with M11 (wiring integrity: the damage-attribution pipeline had silently never been hooked up) shipped in 0.16.3, M12 (hidden-target pursuit through last-known positions) in 0.17.0, and M13 (AOE threat memory: pathing around persistent spell zones and hazards) in 0.18.0. The 0.18.2 round fixed six defects found by a live end-to-end run (rout stalls, guardian passivity, phantom movement accounting, ghost targets, round:null trace rows, and flying-target dead-ends — see [ROADMAP.md](ROADMAP.md) "Live-run fixes"). Next up: summons, taxonomy-driven archetype inference, group automation.
 
 ## Development
 

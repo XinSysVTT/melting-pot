@@ -2,7 +2,7 @@
 
 Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-combat-automation` v1.0.0, ~25.1k lines), mapped onto Crucible's rules instead of copied. This document states what exists today, what the reference module does, and the milestone plan.
 
-## What Melting Pot does today (v0.16.x, ~3.6k lines / ~5.6k tracked)
+## What Melting Pot does today (0.18.2, ~5.6k tracked)
 
 - **Turn engine** — combat hook triggers (`combatStart`/`combatRound`/`combatTurnChange`) serialized through one promise chain; duplicate-turn locks; per-turn hard timeout; optional auto-pause on error; pacing delay between actions plus walk-time pause after movement.
 - **Opt-in model** — world master switch + per-actor `flags.melting-pot.auto`; skips combatants while an owning player is actively connected; GM-client only.
@@ -10,7 +10,7 @@ Goal: reach feature parity with the reference 5e "AI co-DM" module (`5e-npc-comb
 - **Decision loop** — spends Action Points step by step: builds an attack pool from the prepared action registry **plus** composed spell actions (`spell.<rune>.<gesture>.<inflection>`), filters by affordability / range-fit / per-turn rejections, prefers melee in engagement and ranged at distance, breaks cost ties toward bigger hits, defends as filler.
 - **Behavior profiles** — brute / skirmisher / artillery / guardian; auto-inference from equipped ranged weapons **and** attack spells, with **confidence + reasons** surfaced in the panel; per-actor override flag. Artillery holds ~70% of its longest attack reach and kites once per turn when an enemy closes inside half that distance.
 - **Movement** — per-turn stride budget (6 strides × actor stride), v14 pathfinding `TokenDocument#move`, engagement-aware goal cells, **spacing** (cells adjacent to other creatures count as occupied — no stacking), artillery standoff + retreat, BFS approach that hops around blockers **and walls** (every path edge is collision-checked via `Token#checkCollision` type "move"; a walled-off goal falls back to the closest reachable cell), walk-time pacing, and tokens facing their direction of travel (core's own rotation rule, applied before each move).
-- **Morale & engagement** — reactive strikes when a hostile disengages, flanking-aware target selection, `escape` before retreats; per-combatant nerve 0–100 (waver → defensive posture, rout → flee), fearless + starting-nerve overrides.
+- **Morale & engagement** — reactive strikes when a hostile disengages, flanking-aware target selection; per-combatant nerve 0–100 (waver → defensive posture, rout → flee), fearless + starting-nerve overrides. *(0.18.2: the "escape before retreats" preamble was removed — Crucible's escape is restraint-only, and physical `TokenDocument#move` bypasses the Move action so retreats never provoke strikes anyway.)*
 - **Conditions** — prone combatants stand up through movement before fighting (physical moves apply the system's stand-up rule); exposed combatants hold their ground instead of pressing in.
 - **Personality** — damage-aware attack ranking and a per-actor 0–100 aggression dial scaling finish-hunger, chase distance, and defend bias.
 - **Safety** — "action spent no AP → abort turn" guard; per-turn timeout; lethal-blow guard with reserve-pool death semantics; turn snapshot + undo; GM-only.
@@ -54,7 +54,7 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 ### M1 — Engagement play (reactions, flanking, disengage) ✅ shipped in 0.2.x
 - ✅ Hook token movement: when a hostile leaves an automated actor's engagement, spend its Reaction on `reactiveStrike` (roll via the same action pipeline). Positions tracked from update deltas with turn-boundary baseline seeding.
 - ✅ Flanking-aware target selection: prefer enemies whose Flanked stage would rise (`token.getFlankingAgainst`), penalize enemies allies already engage.
-- ✅ Use `escape` before kiting/retreating so leaving engagement does not provoke strikes.
+- ✅ Use `escape` before kiting/retreating so leaving engagement does not provoke strikes. *(superseded 0.18.2: escape is restraint-only — the preamble attempted it every flee turn and was refused 27 times live; physical moves bypass the Move action, so no disengage is needed.)*
 
 ### M2 — Morale & retreats ✅ shipped in 0.3.0 *(closes the "nobody flees" gap)*
 - ✅ Per-combatant morale 0–100 persisted in actor flags keyed to the combat id; events: damage taken (scaled by fraction of pool lost), ally death, local outnumbering, quiet-round recovery.
@@ -102,7 +102,7 @@ Legend: ✅ done · 🟡 partial/simpler · ❌ missing · ➖ does not apply to
 - ✅ Level perception: every combatant carries its elevation and level id; targets are tagged same-level / cross-level with a vertical delta in feet.
 - ✅ Attack rules: melee never crosses levels; ranged fires in 3D (the vertical delta counts against range). Targeting penalizes cross-level enemies so reachable foes are preferred when any exist.
 - ✅ Seek transitions: when the chosen target lives on another level and nothing in the pool can reach it, the AI walks to the nearest `changeLevel` region serving the target's level and changes level directly — the same document move the region behavior applies after its confirmation dialog, minus the dialog, so automation never stalls on a prompt. The decision loop then refreshes on the new level. With no serving transition it defends instead of grinding the wall.
-- ✅ Elevation engagement (0.16.0): approach moves travel vertically toward the target's elevation (fly/climb by direction), with the movement workflow clamping every hop to the creature's own stride and the terrain surfaces — a hovering drake descends to fight, a ground hunter climbs toward an elevated foe, each at its legitimate speed. Vertical displacement counts against the stride budget like planar feet.
+- ✅ Elevation engagement (0.16.0): approach moves travel vertically toward the target's elevation (fly/climb by direction), with the movement workflow clamping every hop to the creature's own stride and the terrain surfaces — a hovering drake descends to fight, a ground hunter climbs toward an elevated foe, each at its legitimate speed. *(0.18.2: vertical displacement is reported separately as `verticalFt` and no longer inflates booked distance — only planar feet count against the stride budget.)*
 - ⏳ High-ground preference and ledge-drop tactics — deferred.
 
 ### M10 — GM focus fire ✅ shipped in 0.15.0
@@ -198,9 +198,74 @@ An external code review (post-0.8.0) found and this release fixed: a ReferenceEr
 
 The 0.8.x fix that created the attribution dispatcher never wired its registrar into `main.js` — `registerAttributionHooks()` existed and had consumers, but nothing ever called it, so every release since has silently run without damage-driven morale, grudge-weighted targeting, or the debrief damage ledger (verified against `e50a0ac`: the regression shipped with the fix that was meant to end attribution bugs). Also fixed here: the `Dialogue Frequency` setting was registered but never read — `say()` gated on hardcoded per-context rolls; it now multiplies the per-context chance (default raised to 100 so out-of-the-box chatter is unchanged). New coverage: `tests/attribution.test.mjs` (baselines, single dispatch, reserve pools, attacker attribution) and `tests/wiring.test.mjs`, a static guard asserting every registrar `main.js` imports is actually invoked — the whole "registered-but-never-called" class is now a test failure.
 
+## Live-run fixes (0.18.2)
+
+A live E2E run (37 rounds on a flat map, trace `ember-run-trace.jsonl`) plus a table report from an
+elevation-banded scene surfaced six defects; each is fixed with a fails-without regression test
+(suite 188 → 250), and a 5-lens review swarm over the diffs drove a fix wave on top:
+
+- ✅ **Rout stall (F1)** — the engine no longer injects Crucible's `escape` before flee/kite
+  (it is restraint-only, so the attempt was a guaranteed refusal — 27 wasted `⚠ escape` turns);
+  a TURN_TIMEOUT under autocycle now advances the tracker; turn-scoped abort tokens stop
+  abandoned `runTurn` zombies from double-recording; a successful flee hop zeroes the movement
+  budget; the flee loop breaks when the budget is spent instead of spinning no-op steps; pacing
+  is counted against the timeout so a fully-moving turn ends cleanly.
+- ✅ **Guardian passivity (F2)** — target scoring no longer taxes the acting actor for its own
+  engagement (Crucible engagement is symmetric), and social penalties are denominated in
+  distance-equivalent feet with a hard cap — an adjacent engaged enemy now outranks a distant
+  unengaged one for every profile and at both aggression extremes (a guardian went 35 live turns
+  with 0 attack plans).
+- ✅ **Movement accounting (F3)** — `moveTowards` reports planar and vertical displacement
+  separately; only planar feet are booked against the stride budget and the trace `feet` column
+  (elevation used to inflate booked distance up to 2×); hop clamping plus de-overlap/stand
+  budget gates close sub-cell overshoots; `recordPlanTarget` writes persistence for move/flee
+  plans so chases stop re-rolling their target every step.
+- ✅ **Ghost targets (F4)** — perception intersects enemies/allies with active non-defeated
+  combatant tokens once combat has started, scoped to the viewed scene (a second simultaneous
+  combat no longer empties the first encounter's enemy list); `all` stays unfiltered and GM
+  focus-fire still reaches bystanders.
+- ✅ **round:null trace rows (F5)** — trace rows capture round/turn/combatId from the combat
+  argument at turn start instead of the `game.combat` global (round transitions nulled it and
+  degenerated the duplicate-turn lock); the turn's memory store is threaded explicitly (a global
+  re-derive mid-transition reset the whole store); rows gain additive `turn`, `verticalFt`, and
+  `timedOut` fields; an abandoned turn emits exactly one stall row; the trace honors the
+  `traceBuffer` setting (it was registered-but-never-read, silently truncating long fights).
+- ✅ **Elevation-only dead-end (F6)** — a target that differs only in elevation (hovering
+  fliers; level ids equal or both unset) no longer sends every combatant stair-hunting into
+  defend-forever (a 14-combatant table encounter ran 46 rounds of mutual pacifism this way);
+  the elevation-aware approach move engages it, stair hunts are reserved for genuine levelId
+  mismatches, unusable transitions are skipped in favor of usable ones, and all-serving
+  transitions resolve their destination from the scene's elevation bands.
+
+Review-fix pass on top of the swarm findings: `recordPlanTarget`/`stateFor` thread the triggering
+combat explicitly (a global re-derive mid-transition could reset the shared memory store), flee
+plans no longer broadcast their pursuer into `sharedTargets`, the abort token fires before the
+timeout rejection, a turn-start notify throw releases the duplicate lock, the move watchdog stops
+the still-pending workflow and `changeLevel` reports blocked moves honestly, and the move
+watchdog budget is a tuning constant.
+
+Trace note for analysis: from 0.18.2 `feet` is planar only (vertical change rides in
+`verticalFt`), `turn` is present on every row, and timed-out turns carry `timedOut: true` with
+zero actions — pre-0.18.2 exports are not directly comparable on the `feet` column.
+
+Known issues (deliberately deferred, documented so they aren't rediscovered):
+- `persistenceBonus` (25) and grudge weights are absolute score points against the new
+  feet-denominated social penalties — a memory-pinned distant target can outrank an adjacent one
+  (guardian: up to ~68 ft) by design; revisit if it reads as target-locking.
+- `crossLevelPenalty` (30) / `blindTargetPenalty` (30) are flat: in mixed fights a hovering enemy
+  is systematically deprioritized until all ground foes within ~88-163 ft are dead.
+- `meleeBandFeet` compares center-to-center distance, so the engaging-tax halving misses
+  edge-adjacent large tokens (bounded by the social cap).
+- Two simultaneous combats on the SAME scene still share the `game.combat` membership filter.
+- A timed-out row books `actions: 0` even if the zombie's in-flight step completed work; a
+  zombie wedged on an await that never settles (no executor watchdog yet) holds its duplicate
+  lock until the combat is deleted.
+- Core fires `combatRound` before the round update applies (client combat.mjs:241) — an idle
+  boundary chain can re-run the previous combatant's settled turn once (masked under autocycle).
+
 ## Testing & development
 
-- `npm test` runs 188 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, condition behaviors, the attribution dispatcher, the dialogue gate, hidden-target pursuit, AOE threat regions, and the entry-point wiring guard — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
+- `npm test` runs 250 unit tests (Node's built-in runner, no dependencies) over the decision pipeline, target scoring, morale transitions, memory, compat classification, movement planning, profile inference, condition behaviors, the attribution dispatcher, the dialogue gate, hidden-target pursuit, AOE threat regions, and the entry-point wiring guard — via `tests/helpers/mock.mjs`, a Foundry-globals mock. (0.11.0 switched the runner to a directory glob: the archetypes, approach, and damage-rank files had been silently excluded by the explicit file list.)
 - The suite is the regression net for tuning changes and refactors; the BehaviorContext refactor (0.8.0) was performed under it.
 - Known untested paths: executor message confirmation (integration-level), reaction watcher timing, snapshot restore against a live scene, and the sheet-tab DOM injection (needs a live Crucible sheet). These are covered by manual browser testing instead.
 
