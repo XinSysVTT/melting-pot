@@ -173,13 +173,24 @@ export async function maybeAutomateTurn(combat, source) {
   }
   _activeTurns.add(lock);
 
-  if ( getSetting(SETTINGS.ANNOUNCE) ) {
-    compat.whisperGM(game.i18n.format("NOTIFY.TurnStart", {name: actor.name}));
-  }
-
+  // The pre-race stretch (turn-start notify, runTurn invocation) can throw
+  // synchronously — a dead chat socket under whisperGM, a malformed combatant —
+  // which used to leak the duplicate lock forever: every later trigger for this
+  // logical turn was then skipped. Release the lock before rethrowing (the
+  // boundary chain logs the failure).
   const started = performance.now();
-  const abort = makeTurnAbort();
-  const turnPromise = runTurn(actor, combatant, combat, abort);
+  let abort = null;
+  let turnPromise;
+  try {
+    if ( getSetting(SETTINGS.ANNOUNCE) ) {
+      compat.whisperGM(game.i18n.format("NOTIFY.TurnStart", {name: actor.name}));
+    }
+    abort = makeTurnAbort();
+    turnPromise = runTurn(actor, combatant, combat, abort);
+  } catch (err) {
+    _activeTurns.delete(lock);
+    throw err;
+  }
   // Release the duplicate lock only when the invocation actually settles. On a
   // timeout the abandoned zombie keeps running — deleting the lock at race time let
   // a second trigger re-run the same logical turn concurrently with the zombie
@@ -198,7 +209,14 @@ export async function maybeAutomateTurn(combat, source) {
       await Promise.race([
         turnPromise,
         new Promise((_, reject) => {
-          timeoutTimer = setTimeout(() => reject(new Error("TURN_TIMEOUT")), timeoutMs);
+          timeoutTimer = setTimeout(() => {
+            // Fire the abort BEFORE the rejection propagates: a zombie runTurn whose
+            // tail executes between the race rejecting and the catch below could
+            // otherwise pass the step-boundary abort check and emit its own trace
+            // row alongside the timedOut row (duplicate-row window).
+            abort.aborted = true;
+            reject(new Error("TURN_TIMEOUT"));
+          }, timeoutMs);
         })
       ]);
     } else {
@@ -325,8 +343,11 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     // Persistence for EVERY target-bearing plan (attack, move, flee): chase- and
     // retreat-heavy actors must write lastTargets too, or persistence never
     // stabilizes their target picks (live run: a guardian re-picked every step).
+    // The turn's own store is passed explicitly: re-deriving it from the
+    // game.combat global here would reset the whole memory mid-round-transition
+    // and write persistence into a throwaway store.
     if ( plan.target ) {
-      memoryApi.recordPlanTarget(actor, plan);
+      memoryApi.recordPlanTarget(actor, plan, memory);
     }
 
     if ( Number.isFinite(timeoutMs) && (timeoutMs > 0) ) {
@@ -361,9 +382,12 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
       const wasProne = compat.hasStatus(actor, "prone");
       // A routing actor whose flee budget is already spent has put its distance in —
       // zeroing the budget must also stop PROPOSING hops, or the flee plan hop-loops
-      // to the ACTION_CAP maximizing its timeout exposure (live run).
+      // to the ACTION_CAP maximizing its timeout exposure (live run). decide() emits
+      // flee plans unconditionally for routing actors while a threat remains (the
+      // routing branch never attacks), so the only way out is to stop the turn.
       if ( (plan.reason === "flee") && (budgetFeet <= 0) ) {
         debug("movement: flee budget spent — no further movement this turn.");
+        break;
       } else {
         // Level transition: standing in the transition is enough — take it without
         // moving (the region's own confirm dialog is deliberately bypassed; the AI

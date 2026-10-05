@@ -3,6 +3,7 @@
  * Import this module FIRST in every test file (ES module imports evaluate in
  * declaration order), then import the module under test.
  */
+import {resetMemory} from "../../scripts/memory.js";
 
 /* -------------------------------------------- */
 /*  Globals                                     */
@@ -115,7 +116,14 @@ globalThis.canvas = {
     };
   },
   get dimensions() { return {size: canvasState.size, distance: canvasState.distance, width: 4000, height: 3000}; },
-  get tokens() { return {placeables: canvasState.tokens}; },
+  get tokens() {
+    return {
+      placeables: canvasState.tokens,
+      // Core TokensLayer#lookup-style accessor — the engine's focus bookkeeping
+      // (canvas.tokens.get(tokenId)) runs against this after every turn.
+      get: (id) => canvasState.tokens.find(t => (t.document?.id === id) || (t.id === id)) ?? null
+    };
+  },
   get scene() { return canvasState.scene; },
   hud: {bubbles: {say: async () => {}}}
 };
@@ -128,6 +136,7 @@ let idCounter = 0;
 export const nextId = (prefix = "id") => `${prefix}${String(++idCounter).padStart(4, "0")}`;
 
 export function resetWorld() {
+  resetStores();
   canvasState.tokens = [];
   canvasState.scene = {
     name: "Test Scene",
@@ -141,6 +150,18 @@ export function resetWorld() {
   game.users = [];
   settingOverrides.clear();
   idCounter = 0;
+}
+
+/**
+ * Clear every module-global store that is keyed to world state: memory.js's
+ * combat store (stale lastTargets/grudges would leak persistence into the next
+ * test's first turn) and the game.combat global a previous test left pointing
+ * at its own combat. Called from resetWorld() before each test.
+ */
+export function resetStores() {
+  resetMemory();
+  game.combat = null;
+  game.combats = [];
 }
 
 /**

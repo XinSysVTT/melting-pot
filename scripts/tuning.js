@@ -51,7 +51,13 @@ export const TUNING = {
     walkPaceBase: 400,    // ms pause after any move (walk-time pacing)
     commitSettleMs: 450,  // wait for Foundry's async doc commit after a partial/blocked move
     walkPacePerFoot: 50,  // extra ms per foot moved
-    walkPaceMax: 2500
+    walkPaceMax: 2500,
+    // Watchdog raced against TokenDocument#move in compat.moveTokenTo: a workflow
+    // wedged at a region checkpoint never resolves (v14 pauses it there), so past
+    // this budget the move counts as blocked and the turn ends instead of hanging
+    // to the turn timeout. Generous on purpose — it must outlast legitimate long
+    // walks (stride × hops × animation) and only catch genuine wedges.
+    moveWatchdogMs: 15000
   },
 
   /* Support casting */

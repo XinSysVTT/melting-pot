@@ -13,13 +13,15 @@ import "./helpers/mock.mjs";
 import {test, describe, beforeEach} from "node:test";
 import assert from "node:assert/strict";
 import {
-  makeActor, makeToken, makeCombat, makeCombatant, resetWorld,
+  makeActor, makeToken, makeCombat, makeCombatant, resetWorld, setSetting,
   TOKEN_DISPOSITIONS
 } from "./helpers/mock.mjs";
 import {standardActions} from "./helpers/world.mjs";
 
 import {maybeAutomateTurn} from "../scripts/engine.js";
 import {getMemory} from "../scripts/memory.js";
+import {registerMoraleHooks} from "../scripts/morale.js";
+import {TUNING} from "../scripts/tuning.js";
 import * as trace from "../scripts/trace.js";
 
 const MODULE_ID = "melting-pot";
@@ -97,7 +99,7 @@ beforeEach(() => {
 
 describe("engine: trace row provenance", () => {
   test("round/turn come from the combat argument even when game.combat nulls mid-turn", async () => {
-    const {attacker, combat} = meleeScenario();
+    const {attacker, threat, combat} = meleeScenario();
     combat.round = 3; // mid-fight round, distinct from any fresh default
     const calls = spyUseAction(attacker, {
       onCall: () => { game.combat = null; } // the live failure: the global transitions while the turn runs
@@ -111,6 +113,15 @@ describe("engine: trace row provenance", () => {
     assert.equal(rows[0].round, 3, "the row describes the turn as triggered, not the global");
     assert.equal(rows[0].turn, 0);
     assert.equal(rows[0].combatId, combat.id);
+    // P1 regression: plan-target persistence must land in the TRIGGERING combat's
+    // store. recordPlanTarget used to re-derive the store from the game.combat
+    // global — nulled mid-turn here — which RESET the whole store and wrote the
+    // target into a throwaway object.
+    assert.equal(getMemory(combat).lastTargets.get(attacker.id), threat.id,
+      "the triggering combat's store retains the recorded plan target");
+    // Morale divergence pin: the disposition is read with the combat argument —
+    // a global read here returns null once the global has transitioned.
+    assert.equal(rows[0].disposition, "steady");
   });
 });
 
@@ -167,5 +178,51 @@ describe("engine: plan-target persistence", () => {
     const memory = getMemory(combat);
     assert.equal(memory.lastTargets.get(chaser.id), threat.id,
       "the flee plan recorded the threat it fled from");
+  });
+});
+
+describe("engine: lock lifecycle", () => {
+  test("a throw from the turn-start whisper releases the duplicate lock", async () => {
+    setSetting("announceTurns", true);
+    game.users = [{id: "gm1", isGM: true}]; // whisperGM only creates a message with a GM present
+    const {attacker, combat} = meleeScenario();
+    const calls = spyUseAction(attacker);
+
+    const originalCreate = globalThis.ChatMessage.create;
+    globalThis.ChatMessage.create = () => { throw new Error("chat socket down"); };
+    try {
+      await assert.rejects(() => maybeAutomateTurn(combat, "combatRound"), /chat socket down/);
+    } finally {
+      globalThis.ChatMessage.create = originalCreate;
+    }
+
+    // Pre-fix the lock leaked here and this trigger was skipped forever.
+    await maybeAutomateTurn(combat, "combatRound");
+    assert.ok(calls.length >= 1, "the next trigger ran the turn — the lock was released");
+    assert.equal(rowsFor(attacker.id).length, 1);
+  });
+});
+
+describe("engine: morale combat threading", () => {
+  registerMoraleHooks(); // once per test process
+
+  test("per-round adjustments key off the hook's combat, not the game.combat global", async () => {
+    const actor = makeActor({name: "Wobbly", flags: {auto: true}});
+    const actorToken = makeToken(actor, {x: 1000, y: 1000});
+    const nearby = makeActor({name: "Nearby", disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    makeToken(nearby, {x: 1100, y: 1000}); // 5 ft — inside the regen radius, hostile to the router
+    const combat = makeCombat([
+      makeCombatant(actor, actorToken),
+      makeCombatant(nearby)
+    ]);
+    actor.setFlag(MODULE_ID, "moraleState", {combatId: combat.id, level: 80, disposition: "steady"});
+    game.combat = null; // the divergence: the global is gone, the hook's combat is not
+
+    Hooks.callAll("updateCombat", combat, {turn: 1});
+    await settle(10); // the hook handler is async fire-and-forget
+
+    const stored = actor.getFlag(MODULE_ID, "moraleState");
+    assert.equal(stored.combatId, combat.id, "the adjustment keyed to the hook's combat");
+    assert.equal(stored.level, 80 + TUNING.morale.regenPerRound, "a quiet round recovered nerve");
   });
 });

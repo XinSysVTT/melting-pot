@@ -563,18 +563,23 @@ export async function moveTokenTo(tokenDocument, x, y, {elevation = null, action
       // Race the workflow against a watchdog: a move that never resolves (region
       // checkpoint pending) is treated as blocked so the caller zeroes the
       // movement budget and ends its turn instead of hanging to the timeout.
-      const MOVE_WATCHDOG_MS = 15000;
+      const MOVE_WATCHDOG_MS = TUNING.movement.moveWatchdogMs;
       let watchdog;
       const gate = new Promise(resolve => { watchdog = setTimeout(() => resolve("watchdog"), MOVE_WATCHDOG_MS); });
       const result = await Promise.race([tokenDocument.move(waypoint), gate]);
       clearTimeout(watchdog);
       if ( result === "watchdog" ) {
+        // The move() promise stays pending — stop the wedged workflow so the
+        // token does not keep walking underneath the following turns.
+        tokenDocument.stopMovement?.();
         console.warn(`[melting-pot] move workflow for "${tokenDocument.name}" did not resolve within ${MOVE_WATCHDOG_MS}ms — treating as blocked`);
         return false;
       }
-      const ok = (result === true) || (typeof result === "object" && result !== null && result.completed !== false);
-      if ( ok ) return true;
-      return false; // blocked — do not teleport through the obstruction
+      // v14 TokenDocument#move resolves to a boolean (canvas/placeables/token.mjs)
+      // — success is exactly `true`; false/undefined/objects all mean blocked.
+      // (A former `typeof result === "object" && result.completed !== false` arm
+      // could never fire and would misclassify future object results.)
+      return result === true;
     } catch (err) {
       console.warn("[melting-pot] TokenDocument#move failed — not teleporting as a fail-safe:", err);
       return false;
@@ -692,10 +697,13 @@ export async function changeLevel(tokenDocument, destinationLevelId) {
   const level = canvas?.scene?.levels?.get?.(destinationLevelId);
   if ( !level || !tokenDocument ) return false;
   try {
-    await tokenDocument.move(
+    // v14 move() resolves false when the move is refused (blocked, collision) —
+    // reporting true unconditionally made the engine count the action on the OLD
+    // level while the token never left it.
+    const moved = await tokenDocument.move(
       { elevation: level.elevation.base, level: destinationLevelId, action: "walk" },
       { animate: false, constrainOptions: { ignoreWalls: true } });
-    return true;
+    return moved === true;
   } catch (err) {
     console.warn(`[melting-pot] could not change level to ${destinationLevelId}:`, err);
     return false;

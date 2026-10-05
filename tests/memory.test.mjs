@@ -91,6 +91,29 @@ describe("memory: plan-target recording", () => {
     assert.deepEqual([...mPlan.sharedTargets.get("new-foe")], [...mManual.sharedTargets.get("new-foe")]);
   });
 
+  test("a flee plan records lastTargets but never sharedTargets (fleeing is not a team pick)", () => {
+    const c = makeCombat([]);
+    const actor = makeActor({name: "Runner"});
+    const threat = makeActor({name: "Threat", disposition: 1});
+    // The combat is passed explicitly, like the engine does for the triggering turn.
+    recordPlanTarget(actor, {type: "flee", target: {actor: threat, tokenDocument: null}}, c);
+
+    const m = getMemory(c);
+    assert.equal(lastTarget(m, actor.id), threat.id,
+      "the fleeing actor remembers what it fled from (own persistence)");
+    assert.equal(m.sharedTargets.size, 0,
+      "the pursuer must not be broadcast as having picked the victim — allies would pile onto it");
+    assert.equal(sharedCount(m, threat.id, actor.id), 0);
+  });
+
+  test("recordPlanTarget accepts the turn's prebuilt memory store (engine path)", () => {
+    const c = makeCombat([]);
+    const m = getMemory(c); // the store the engine builds once per turn and threads through
+    recordPlanTarget({id: "hero"}, {type: "move", target: {actor: {id: "foe-1"}, tokenDocument: null}}, m);
+    assert.equal(m.lastTargets.get("hero"), "foe-1");
+    assert.ok(m.sharedTargets.get("foe-1")?.has("hero"));
+  });
+
   test("plans without a usable target are a no-op", () => {
     const c = makeCombat([]);
     const m = getMemory(c);
@@ -102,7 +125,7 @@ describe("memory: plan-target recording", () => {
     assert.equal(m.sharedTargets.size, 0);
   });
 
-  test("feeds pickTarget's persistenceBonus for non-attacking actors", () => {
+  test("records the chase target for the next pick's persistence read", () => {
     const c = makeCombat([]);
     const actor = makeActor({name: "Guardian"});
     const foeB = makeActor({name: "FoeB", disposition: 1});

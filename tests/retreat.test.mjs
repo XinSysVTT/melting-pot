@@ -19,10 +19,20 @@ import {
 import {standardActions} from "./helpers/world.mjs";
 
 import {maybeAutomateTurn} from "../scripts/engine.js";
+import {TUNING} from "../scripts/tuning.js";
 import * as trace from "../scripts/trace.js";
 
 const MODULE_ID = "melting-pot";
 const settle = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Poll until `pred` holds (bounded) — for "the turn has reached its hung step". */
+async function waitFor(pred, {timeoutMs = 1000} = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while ( !pred() ) {
+    if ( Date.now() > deadline ) throw new Error("waitFor: condition not met in time");
+    await settle(5);
+  }
+}
 
 /** Actor-side useAction spy. "escape" models the system's own refusal: a non-restrained
  *  actor's escape returns null (executor reports rejected); a restrained one succeeds. */
@@ -146,8 +156,12 @@ describe("retreat: escape precheck", () => {
 });
 
 describe("retreat: flee budget", () => {
+  // Stride 30 with the threat 60 ft out: a 180 ft budget would keep producing hops
+  // (the mock's 18-cell hop cap) long after the first one, so this geometry
+  // discriminates the budget zeroing itself — the old 10 ft/stride-10 pairing
+  // could pass for the wrong reason.
   test("a successful flee hop zeroes the movement budget — no further movement that turn", async () => {
-    const {router, combat, moveCalls} = routingScenario();
+    const {router, combat, moveCalls} = routingScenario({stride: 30, threatX: 2200});
     await maybeAutomateTurn(combat, "combatRound");
 
     assert.equal(moveCalls.length, 1, "exactly one hop — the budget was zeroed after it");
@@ -156,6 +170,32 @@ describe("retreat: flee budget", () => {
     assert.equal(rows[0].actions, 1, "no movement steps after the hop");
     assert.ok(rows[0].feet > 0);
     assert.equal(rows[0].errors, "");
+  });
+
+  test("a routing actor with a spent flee budget stops instead of spinning no-op steps", async () => {
+    setSetting("intent", true);    // announcements become observable speech bubbles
+    setSetting("dialogue", false); // keep random combat lines out of the count
+    const bubbleLog = [];
+    const originalSay = canvas.hud.bubbles.say;
+    canvas.hud.bubbles.say = (placeable, text) => bubbleLog.push(text);
+    try {
+      const {router, routerToken, combat, moveCalls} = routingScenario({stride: 30});
+      // Every flee hop is refused: the token never moves, so the budget zeroes
+      // without any progress having been made. (Keeps recording into the same
+      // moveCalls array the scenario's spy created.)
+      routerToken.move = async (waypoint) => { moveCalls.push({...waypoint, refused: true}); return false; };
+      await maybeAutomateTurn(combat, "combatRound");
+
+      const fallbacks = bubbleLog.filter(t => t === "Falling back!").length;
+      assert.equal(fallbacks, 2, "one flee attempt, then the spent budget ends the turn (the pre-fix loop spun to the ACTION_CAP announcing every step)");
+      assert.equal(moveCalls.length, 1, "exactly one (refused) move was attempted");
+      const rows = rowsFor(router.id);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].actions, 0);
+      assert.equal(rows[0].feet, 0);
+    } finally {
+      canvas.hud.bubbles.say = originalSay;
+    }
   });
 });
 
@@ -193,7 +233,16 @@ describe("retreat: turn timeout", () => {
 
 describe("retreat: pacing budget", () => {
   test("the turn ends cleanly once the remaining timeout cannot fit another paced hop", async () => {
-    setSetting("turnTimeout", 4500); // one real hop costs ~1.75s; a second cannot fit
+    // Both the real cost of one hop and the engine's worst-case paced-step
+    // estimate are read off tuning.js, so the timeout setting cannot rot when
+    // the pacing constants move (a real hop costs commitSettle + walk pace).
+    const {commitSettleMs, walkPaceBase, walkPacePerFoot, walkPaceMax} = TUNING.movement;
+    const hopFeet = 18; // the mock's per-move hop cap: 18 cells at 1 ft/cell
+    const hopPaceMs = commitSettleMs + Math.min(walkPaceMax, walkPaceBase + hopFeet * walkPacePerFoot);
+    const pacedStepMs = commitSettleMs + walkPaceMax; // engine estimate incl. TURN_DELAY (0 here)
+    // Above pacedStepMs the first hop may start; below hopPaceMs + pacedStepMs
+    // the budget check ends the turn cleanly before a second hop could begin.
+    setSetting("turnTimeout", pacedStepMs + Math.ceil(hopPaceMs / 2));
     const {chaser, combat, moveCalls} = chaserScenario({stride: 30}); // 180 ft budget → hops would keep going
     await maybeAutomateTurn(combat, "combatRound");
 
@@ -202,5 +251,92 @@ describe("retreat: pacing budget", () => {
     assert.equal(rows.length, 1);
     assert.notEqual(rows[0].timedOut, true, "the turn ended cleanly, not abandoned by the timeout");
     assert.equal(rows[0].errors, "");
+  });
+});
+
+describe("retreat: duplicate lock", () => {
+  test("a second trigger while a turn is wedged does not run it twice", async () => {
+    setSetting("turnTimeout", 0); // no timeout race — the first invocation hangs until released
+    const {attacker, combat, calls} = wedgedAttackerScenario({});
+    let release;
+    const hang = new Promise(resolve => { release = resolve; });
+    attacker.useAction = async (actionId) => {
+      calls.push(actionId);
+      await hang;
+      return {id: `msg-${calls.length}`};
+    };
+
+    const first = maybeAutomateTurn(combat, "combatRound");
+    await waitFor(() => calls.length >= 1); // the first turn is now inside its hung attack
+
+    await maybeAutomateTurn(combat, "combatRound"); // duplicate trigger for the same logical turn
+    assert.equal(calls.length, 1, "the duplicate trigger did not start a second run");
+
+    release();
+    await first;
+    assert.equal(calls.length, 1, "the wedged turn settled without a second run having started");
+
+    await maybeAutomateTurn(combat, "combatRound"); // the lock is free again
+    assert.equal(calls.length, 2, "the next trigger runs normally once the turn settled");
+  });
+});
+
+describe("retreat: zombie abort timing", () => {
+  test("a zombie resuming inside the timeout callback records no duplicate row", async () => {
+    // The abort token used to be set in the timeout CATCH — one microtask after
+    // the race rejected. A zombie whose tail runs in that window passed the
+    // step-boundary abort check and emitted its own trace row next to the
+    // tracker's timedOut row. This test re-creates the window deterministically:
+    // the TURN_TIMEOUT timer itself releases the zombie's hung step first, so
+    // the zombie's tail executes between the release and the abort firing.
+    setSetting("turnTimeout", 300);
+    setSetting("dialogue", false);
+    const {attacker, threat, combat, calls} = wedgedAttackerScenario({});
+    const threatToken = threat.getActiveTokens(true, true)[0];
+    let release;
+    const hang = new Promise(resolve => { release = resolve; });
+    attacker.useAction = async (actionId) => {
+      calls.push(actionId);
+      await hang;
+      return {id: `msg-${calls.length}`};
+    };
+    // The engine's end-of-turn focus bookkeeping is the zombie's last await:
+    // focus the threat, which dies as the timeout lands, so the tail suspends
+    // on clearFocus after its (buggy, pre-fix) trace row.
+    combat.getFlag = (module, key) => (key === "focusTokenId" ? threatToken.id : undefined);
+    combat.unsetFlag = () => Promise.resolve();
+
+    const realSetTimeout = globalThis.setTimeout;
+    let intercepted = false;
+    globalThis.setTimeout = (fn, ms, ...rest) => {
+      if ( !intercepted && (ms === 300) ) {
+        intercepted = true;
+        globalThis.setTimeout = realSetTimeout;
+        return realSetTimeout((...a) => {
+          threat.system.isDead = true; // the focus target dies as the timeout lands
+          release();                   // the zombie's hung step resolves first...
+          return fn(...a);             // ...then the engine fires the abort + rejects
+        }, ms, ...rest);
+      }
+      return realSetTimeout(fn, ms, ...rest);
+    };
+
+    try {
+      await maybeAutomateTurn(combat, "combatRound");
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      await settle(50); // let the zombie tail finish so it cannot pollute later tests
+    }
+
+    // Pre-fix this window yields TWO rows: the zombie records its own row (its
+    // tail ran before the catch set the abort token) and the tracker then adds
+    // the timedOut row. Post-fix the abort is already set when the zombie's tail
+    // runs, so it emits nothing — and because the released zombie here finishes
+    // before the rejection propagates, the race is won by the (aborted) turn and
+    // even the tracker's row never fires. The invariant that matters either way:
+    // one logical turn never produces two rows.
+    const rows = rowsFor(attacker.id);
+    assert.ok(rows.length <= 1, `one logical turn must never produce duplicate rows (got ${rows.length})`);
+    assert.ok(rows.every(r => r.timedOut), "any surviving row is the tracker's timedOut row, not the zombie's");
   });
 });

@@ -2,9 +2,9 @@
 import "./helpers/mock.mjs";
 import {test, describe} from "node:test";
 import assert from "node:assert/strict";
-import {makeActor, makeSpell, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
+import {makeActor, makeSpell, resetWorld, TOKEN_DISPOSITIONS} from "./helpers/mock.mjs";
 
-import {isAffordable, attackRangeFeet, spellKind, healthFraction, isAttackAction, dispositionTowards, moveTokenTo, edgeDistanceFeet, taxonomyOf, actorTalents, threatRank, groupMembers} from "../scripts/compat.js";
+import {isAffordable, attackRangeFeet, spellKind, healthFraction, isAttackAction, dispositionTowards, moveTokenTo, changeLevel, edgeDistanceFeet, taxonomyOf, actorTalents, threatRank, groupMembers} from "../scripts/compat.js";
 
 describe("compat: affordability", () => {
   test("checks action, focus and heroism pools", () => {
@@ -125,6 +125,71 @@ describe("compat: moveTokenTo", () => {
     const ok = await moveTokenTo(doc, 200, 100);
     assert.equal(ok, false);
     assert.equal(doc.x, 100); // no teleport fail-safe
+  });
+});
+
+describe("compat: move watchdog", () => {
+  // compat.js hardcodes MOVE_WATCHDOG_MS = 15000 (pending relocation to tuning.js).
+  const MOVE_WATCHDOG_MS = 15000;
+
+  test("a move that never resolves reports blocked within the watchdog window and stops the token", async (t) => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const stops = [];
+    const doc = {
+      name: "Wanderer",
+      width: 1,
+      height: 1,
+      move: () => new Promise(() => {}), // wedged workflow — never settles
+      stopMovement: () => stops.push(true)
+    };
+    const pending = moveTokenTo(doc, 200, 100);
+    let settled = false;
+    pending.then(() => { settled = true; });
+
+    t.mock.timers.tick(MOVE_WATCHDOG_MS);
+    const ok = await pending;
+
+    assert.equal(ok, false, "the wedged move is treated as blocked");
+    assert.equal(settled, true, "moveTokenTo resolved inside the watchdog window");
+    // stopMovement fires twice: once explicitly before the move is issued, and
+    // once from the watchdog branch to stop the still-pending workflow.
+    assert.equal(stops.length, 2, "the watchdog stopped the underlying workflow so the token does not keep walking into later turns");
+  });
+
+  test("non-boolean move() results are blocked — v14 resolves a boolean only", async () => {
+    for ( const result of [{completed: false}, {completed: true}, undefined] ) {
+      const doc = {width: 1, height: 1, move: async () => result, update: async () => {}};
+      assert.equal(await moveTokenTo(doc, 200, 100), false, `a move() resolving ${JSON.stringify(result)} must not count as arrived`);
+    }
+  });
+
+  test("a second moveTokenTo on the same token stops the previous workflow first", async () => {
+    const events = [];
+    const doc = {
+      width: 1,
+      height: 1,
+      move: async () => { events.push("move"); return true; },
+      stopMovement: () => events.push("stop")
+    };
+    await moveTokenTo(doc, 100, 100);
+    await moveTokenTo(doc, 200, 100);
+    assert.deepEqual(events, ["stop", "move", "stop", "move"],
+      "each new move explicitly stops the token's prior movement workflow");
+  });
+});
+
+describe("compat: changeLevel", () => {
+  test("returns true when the level move resolves true", async () => {
+    resetWorld();
+    const doc = {name: "Climber", move: async () => true};
+    assert.equal(await changeLevel(doc, "upper"), true);
+  });
+
+  test("a blocked level move resolves false — and changeLevel reports it", async () => {
+    resetWorld();
+    const doc = {name: "Climber", move: async () => false};
+    assert.equal(await changeLevel(doc, "upper"), false,
+      "a refused level move must not be reported as changed (the engine would count the action on the old level)");
   });
 });
 

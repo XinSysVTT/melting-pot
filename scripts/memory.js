@@ -67,18 +67,34 @@ export function recordLastTarget(memory, actorId, targetActorId) {
  * persistenceBonus can stabilize their target picks instead of letting them
  * re-roll between equidistant enemies every step.
  *
- * Semantics are exactly the attack-plan recording path: sharedTargets gains the
- * actor for this round (recordTargetChoice) and lastTargets pins the choice for
- * the next pick (recordLastTarget). Plans without a usable target are a no-op,
- * and the store comes from the active combat, so per-combat/round resets apply.
- * @param {CrucibleActor} actor  the acting actor
- * @param {object} plan          a decision plan; only plan.target matters
+ * lastTargets pins the choice for the next pick. Attack- and move-shaped plans
+ * also gain the actor in sharedTargets for this round (recordTargetChoice) so
+ * allies spread out; a FLEE plan's "target" is the threat the actor is running
+ * FROM — pinning it for the fleeing actor's own persistence is right, but
+ * broadcasting it as the team's picked priority would send allies piling onto
+ * the pursuer's victim, so the shared record is skipped for flee plans.
+ *
+ * Plans without a usable target are a no-op. The store is derived from
+ * `combatOrStore`: a prebuilt memory store (as the engine holds one for the
+ * whole turn) is used as-is, a Combat document is derived through getMemory,
+ * and omitting the argument falls back to the game.combat global. Deriving
+ * from the global mid-turn is what this parameter exists to avoid: a round
+ * transition nulls/switches the global and getMemory would RESET the store,
+ * writing persistence into a throwaway object.
+ * @param {CrucibleActor} actor           the acting actor
+ * @param {object} plan                   a decision plan; only plan.target matters
+ * @param {Combat|object} [combatOrStore] the triggering combat, or the turn's
+ *                                        prebuilt memory store; defaults to game.combat
  */
-export function recordPlanTarget(actor, plan) {
+export function recordPlanTarget(actor, plan, combatOrStore = null) {
   const targetActorId = plan?.target?.actor?.id;
   if ( !actor?.id || !targetActorId ) return;
-  const memory = getMemory(game.combat);
-  recordTargetChoice(memory, actor.id, targetActorId);
+  const memory = (combatOrStore?.lastTargets instanceof Map)
+    ? combatOrStore
+    : getMemory(combatOrStore ?? game.combat);
+  if ( plan.type !== "flee" ) {
+    recordTargetChoice(memory, actor.id, targetActorId);
+  }
   recordLastTarget(memory, actor.id, targetActorId);
 }
 
@@ -115,7 +131,13 @@ export function forgetTarget(memory, targetActorId) {
 
 export function registerMemoryHooks() {
   onPoolLoss((actor, lost, attacker) => _recordGrudge(actor, lost, attacker));
-  Hooks.on("deleteCombat", () => { store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set(), lastKnown: new Map()}; });
+  Hooks.on("deleteCombat", () => resetMemory());
+}
+
+/** Drop the module-global store entirely (unit-test seam: the mock's resetStores
+ *  calls this between tests so lastTargets/grudges never leak across cases). */
+export function resetMemory() {
+  store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set(), lastKnown: new Map()};
 }
 
 /** Record a grudge entry against the attacker. */

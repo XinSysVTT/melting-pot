@@ -86,10 +86,13 @@ function transitionDisposition(previous, level) {
   }
 }
 
-async function adjust(actor, delta, reason) {
-  const combat = game.combat;
+async function adjust(actor, delta, reason, combatRef = null) {
+  const combat = combatRef ?? game.combat;
   if ( !combat?.started || isImmune(actor) ) return;
-  const current = stateFor(actor) ?? {level: startingMorale(actor), disposition: DISPOSITIONS.STEADY};
+  // Key the state against the combat the caller holds — the game.combat global
+  // can transition (or null) mid-turn while the adjustment belongs to the
+  // triggering combat.
+  const current = stateFor(actor, combat) ?? {level: startingMorale(actor), disposition: DISPOSITIONS.STEADY};
   const level = Math.min(Math.max(current.level + delta, 0), 100);
   const after = transitionDisposition(current.disposition, level);
   await actor.setFlag(MODULE_ID, "moraleState", {combatId: combat.id, level, disposition: after});
@@ -186,12 +189,14 @@ async function _perRoundAdjustments(combat) {
       else if ( disposition === D.FRIENDLY ) allies++;
     }
     if ( enemies >= TUNING.morale.outnumberRatio * (allies + 1) ) {
-      await adjust(actor, -TUNING.morale.outnumberPenalty, `outnumbered locally (${enemies}v${allies})`);
+      await adjust(actor, -TUNING.morale.outnumberPenalty, `outnumbered locally (${enemies}v${allies})`, combat);
     } else {
-      const current = stateFor(actor);
+      // The combat ARGUMENT, not the global: the hook's combat is authoritative
+      // and the global can already have transitioned by the time we get here.
+      const current = stateFor(actor, combat);
       const ceiling = startingMorale(actor);
       if ( current && (current.level < ceiling) ) {
-        await adjust(actor, +TUNING.morale.regenPerRound, `steady round`);
+        await adjust(actor, +TUNING.morale.regenPerRound, `steady round`, combat);
       }
     }
   }
