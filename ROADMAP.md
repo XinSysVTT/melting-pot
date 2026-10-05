@@ -262,6 +262,9 @@ Known issues (deliberately deferred, documented so they aren't rediscovered):
   lock until the combat is deleted.
 - Core fires `combatRound` before the round update applies (client combat.mjs:241) — an idle
   boundary chain can re-run the previous combatant's settled turn once (masked under autocycle).
+- Opt-in flags on UNLINKED tokens (multi-token adversaries) may not survive page loads /
+  server restarts when set through the synthetic actor document — re-tick the panel checkbox
+  per session, or link the tokens, so automated adversaries stay opted in.
 
 ## Testing & development
 
