@@ -21,6 +21,7 @@ export const SETTINGS = {
   SUMMONS: "summons",
   TRACE_BUFFER: "traceBuffer",
   HIDDEN_PURSUIT: "hiddenPursuit",
+  COMBAT_END: "combatEnd",
   DEBRIEF: "debrief",
   DEBUG: "debug"
 };
@@ -94,11 +95,17 @@ export function registerSettings() {
 
   game.settings.register(MODULE_ID, SETTINGS.LETHAL_GUARD, {
     name: "Lethal Blow Confirmation",
-    hint: "When an automated attack would drop a combatant to 0 health, leave the blow unconfirmed for the GM to resolve by hand (and pause the game).",
+    hint: "When an automated attack would drop a combatant to 0 health, leave the blow unconfirmed for the GM to resolve by hand. Controls which targets are guarded.",
     scope: "world",
     config: false, // toggled from the control panel
-    type: Boolean,
-    default: true
+    type: String,
+    choices: {
+      both: "SETTINGS.LETHAL_GUARD.both",
+      friendlies: "SETTINGS.LETHAL_GUARD.friendlies",
+      hostiles: "SETTINGS.LETHAL_GUARD.hostiles",
+      off: "SETTINGS.LETHAL_GUARD.off"
+    },
+    default: "both"
   });
 
 
@@ -174,6 +181,20 @@ export function registerSettings() {
     config: false,
     type: Boolean,
     default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.COMBAT_END, {
+    name: "Combat End Tracking",
+    hint: "Detect when all combatants on one side are defeated or incapacitated.",
+    scope: "world",
+    config: false, // toggled from the control panel
+    type: String,
+    choices: {
+      notify: "SETTINGS.COMBAT_END.notify",
+      end: "SETTINGS.COMBAT_END.end",
+      off: "SETTINGS.COMBAT_END.off"
+    },
+    default: "notify"
   });
 
   game.settings.register(MODULE_ID, SETTINGS.DEBUG, {

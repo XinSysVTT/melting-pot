@@ -18,7 +18,7 @@ import {
 } from "./helpers/mock.mjs";
 import {standardActions} from "./helpers/world.mjs";
 
-import {maybeAutomateTurn} from "../scripts/engine.js";
+import {maybeAutomateTurn, evaluateCombatEnd, checkCombatEnd} from "../scripts/engine.js";
 import {getMemory} from "../scripts/memory.js";
 import {registerMoraleHooks} from "../scripts/morale.js";
 import {TUNING} from "../scripts/tuning.js";
@@ -179,6 +179,19 @@ describe("engine: plan-target persistence", () => {
     assert.equal(memory.lastTargets.get(chaser.id), threat.id,
       "the flee plan recorded the threat it fled from");
   });
+
+  test("a hidden token (False Appearance / GM hidden) unhides token and combatant when it moves", async () => {
+    const {chaser, chaserToken, combat} = chaseScenario({ap: [1, 1]});
+    chaserToken.hidden = true;
+    combat.combatants[0].hidden = true;
+    combat.combatants[0].update = async function(data) { Object.assign(this, data); return this; };
+    spyMove(chaserToken);
+
+    await maybeAutomateTurn(combat, "combatRound");
+
+    assert.equal(chaserToken.hidden, false, "moving without concealment reveals the token");
+    assert.equal(combat.combatants[0].hidden, false, "combatant entry is revealed in the tracker too");
+  });
 });
 
 describe("engine: lock lifecycle", () => {
@@ -224,5 +237,89 @@ describe("engine: morale combat threading", () => {
     const stored = actor.getFlag(MODULE_ID, "moraleState");
     assert.equal(stored.combatId, combat.id, "the adjustment keyed to the hook's combat");
     assert.equal(stored.level, 80 + TUNING.morale.regenPerRound, "a quiet round recovered nerve");
+  });
+});
+
+describe("engine: combat end tracking", () => {
+  test("evaluateCombatEnd detects victory, defeat, and ignores single-sided combats", () => {
+    const hero = makeActor({name: "Hero", hp: [30, 30], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const goblin = makeActor({name: "Goblin", hp: [20, 20], disposition: TOKEN_DISPOSITIONS.HOSTILE});
+    const heroC = makeCombatant(hero, makeToken(hero));
+    const goblinC = makeCombatant(goblin, makeToken(goblin));
+    const combat = makeCombat([heroC, goblinC]);
+    combat.round = 2;
+
+    assert.equal(evaluateCombatEnd(combat), null, "both sides alive → null");
+
+    goblin.system.isDead = true;
+    assert.deepEqual(evaluateCombatEnd(combat), {
+      outcome: "victory", winner: "friendlies", aliveFriendly: 1, aliveHostile: 0, round: 2
+    });
+
+    goblin.system.isDead = false;
+    heroC.isDefeated = true;
+    assert.deepEqual(evaluateCombatEnd(combat), {
+      outcome: "defeat", winner: "hostiles", aliveFriendly: 0, aliveHostile: 1, round: 2
+    });
+
+    // Single-sided combat should never trigger combat end
+    const soloCombat = makeCombat([makeCombatant(goblin, makeToken(goblin))]);
+    assert.equal(evaluateCombatEnd(soloCombat), null);
+  });
+
+  test("checkCombatEnd notifies, pauses, fires hook, and stops autocycle in notify mode", async () => {
+    setSetting("autocycle", true);
+    setSetting("combatEnd", "notify");
+    const hero = makeActor({name: "Hero", hp: [30, 30], ap: [5, 5], disposition: TOKEN_DISPOSITIONS.FRIENDLY, flags: {auto: true}});
+    hero.setFlag(MODULE_ID, "archetype", "brute");
+    hero.actions = standardActions();
+    const heroToken = makeToken(hero, {x: 1000, y: 1000});
+
+    const goblin = makeActor({name: "Goblin", hp: [0, 20], disposition: TOKEN_DISPOSITIONS.HOSTILE});
+    goblin.system.isDead = true;
+    const goblinToken = makeToken(goblin, {x: 1040, y: 1000});
+
+    game.paused = false;
+    game.togglePause = async (v) => { game.paused = !!v; };
+
+    const combat = makeCombat([
+      makeCombatant(hero, heroToken),
+      makeCombatant(goblin, goblinToken)
+    ]);
+    let nextTurnCalls = 0;
+    combat.nextTurn = async () => { nextTurnCalls++; };
+
+    const hookEvents = [];
+    Hooks.on("meltingPotCombatEnd", (c, status) => hookEvents.push({id: c.id, status}));
+
+    await maybeAutomateTurn(combat, "combatRound");
+
+    assert.equal(game.paused, true, "game paused on combat end");
+    assert.equal(nextTurnCalls, 0, "autocycle did not advance past combat end");
+    assert.equal(hookEvents.length, 1, "meltingPotCombatEnd fired once");
+    assert.equal(hookEvents[0].status.outcome, "victory");
+    Hooks.callAll("deleteCombat", combat);
+  });
+
+  test("checkCombatEnd auto-deletes combat in end mode and ignores in off mode", async () => {
+    const hero = makeActor({name: "Hero", hp: [30, 30], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const goblin = makeActor({name: "Goblin", hp: [0, 20], disposition: TOKEN_DISPOSITIONS.HOSTILE});
+    goblin.system.isDead = true;
+    const combat = makeCombat([
+      makeCombatant(hero, makeToken(hero)),
+      makeCombatant(goblin, makeToken(goblin))
+    ]);
+    combat.id = "cbt-end-mode";
+    let deleted = 0;
+    combat.delete = async () => { deleted++; };
+
+    setSetting("combatEnd", "off");
+    assert.equal(await checkCombatEnd(combat), null);
+    assert.equal(deleted, 0);
+
+    setSetting("combatEnd", "end");
+    const status = await checkCombatEnd(combat);
+    assert.equal(status.outcome, "victory");
+    assert.equal(deleted, 1);
   });
 });

@@ -9,7 +9,15 @@ import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride, moraleOver
 import {ARCHETYPES, inferenceLine} from "./archetypes.js";
 import {getFocus, setFocus, clearFocus, focusName} from "./focus.js";
 import {hasSnapshot, restoreBlockState} from "./snapshot.js";
+import {maybeAutomateTurn} from "./engine.js";
 import {log} from "./logger.js";
+
+/** Map legacy boolean lethalGuard values to the new string mode. */
+function normalizeLethalGuard(value) {
+  if ( value === true ) return "both";
+  if ( value === false ) return "off";
+  return value ?? "both";
+}
 
 const ApplicationV2 = () => foundry.applications.api.ApplicationV2;
 const HandlebarsMixin = () => foundry.applications.api.HandlebarsApplicationMixin;
@@ -48,7 +56,10 @@ function ensurePanelClass() {
         toggleMaster: MeltingPotPanel.#onToggleMaster,
         undo: MeltingPotPanel.#onUndo,
         focusTargeted: MeltingPotPanel.#onFocusTargeted,
-        clearFocus: MeltingPotPanel.#onClearFocus
+        clearFocus: MeltingPotPanel.#onClearFocus,
+        automateAll: MeltingPotPanel.#onAutomateAll,
+        automateHostiles: MeltingPotPanel.#onAutomateHostiles,
+        disableAll: MeltingPotPanel.#onDisableAll
       }
     };
 
@@ -61,8 +72,9 @@ function ensurePanelClass() {
       const context = await super._prepareContext(_options);
       context.enabled = getSetting(SETTINGS.ENABLE);
       context.debug = getSetting(SETTINGS.DEBUG);
-      context.lethalGuard = getSetting(SETTINGS.LETHAL_GUARD);
+      context.lethalGuard = normalizeLethalGuard(getSetting(SETTINGS.LETHAL_GUARD));
       context.hiddenPursuit = getSetting(SETTINGS.HIDDEN_PURSUIT);
+      context.combatEnd = getSetting(SETTINGS.COMBAT_END) ?? "notify";
       context.canUndo = hasSnapshot(game.combat);
       context.archetypes = Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label}));
       context.combatActive = !!game.combat?.started;
@@ -80,20 +92,25 @@ function ensurePanelClass() {
         if ( match ) actorIds.add(match[1]);
       }
       for ( const actorId of actorIds ) {
-        const actor = game.actors.get(actorId);
-        if ( !actor ) continue;
-        await setOptIn(actor, data[`auto_${actorId}`] === "on" || data[`auto_${actorId}`] === true);
-        await setArchetypeOverride(actor, data[`arch_${actorId}`] ?? "auto");
-        await setMoraleOverride(actor, data[`morale_${actorId}`] ?? "");
-        await setMoraleImmune(actor, data[`mimmune_${actorId}`] === "on" || data[`mimmune_${actorId}`] === true);
-        await setAggressionOverride(actor, data[`aggr_${actorId}`] ?? "");
+        const targets = allActorsForId(actorId);
+        for ( const actor of targets ) {
+          await setOptIn(actor, data[`auto_${actorId}`] === "on" || data[`auto_${actorId}`] === true);
+          await setArchetypeOverride(actor, data[`arch_${actorId}`] ?? "auto");
+          await setMoraleOverride(actor, data[`morale_${actorId}`] ?? "");
+          await setMoraleImmune(actor, data[`mimmune_${actorId}`] === "on" || data[`mimmune_${actorId}`] === true);
+          await setAggressionOverride(actor, data[`aggr_${actorId}`] ?? "");
+        }
       }
       await setSetting(SETTINGS.ENABLE, data.enabled === "on" || data.enabled === true);
       await setSetting(SETTINGS.DEBUG, data.debug === "on" || data.debug === true);
-      await setSetting(SETTINGS.LETHAL_GUARD, data.lethalGuard === "on" || data.lethalGuard === true);
+      await setSetting(SETTINGS.LETHAL_GUARD, data.lethalGuard ?? "both");
       await setSetting(SETTINGS.HIDDEN_PURSUIT, data.hiddenPursuit === "on" || data.hiddenPursuit === true);
+      await setSetting(SETTINGS.COMBAT_END, data.combatEnd ?? "notify");
       log("configuration saved");
       this.render({force: true});
+      if ( game.combat?.started && getSetting(SETTINGS.ENABLE) ) {
+        await maybeAutomateTurn(game.combat, "panelSave");
+      }
     }
 
     static async #onRefresh() {
@@ -129,6 +146,27 @@ function ensurePanelClass() {
       const next = !getSetting(SETTINGS.ENABLE);
       await setSetting(SETTINGS.ENABLE, next);
       log("master switch →", next);
+      this.render({force: true});
+      if ( next && game.combat?.started ) {
+        await maybeAutomateTurn(game.combat, "panelToggleMaster");
+      }
+    }
+
+    static async #onAutomateAll() {
+      const count = await automateAllActors("all");
+      ui.notifications.info(`Melting Pot: enabled automation for all ${count} combatant(s).`);
+      this.render({force: true});
+    }
+
+    static async #onAutomateHostiles() {
+      const count = await automateAllActors("hostiles");
+      ui.notifications.info(`Melting Pot: enabled automation for ${count} hostile combatant(s).`);
+      this.render({force: true});
+    }
+
+    static async #onDisableAll() {
+      const count = await automateAllActors("none");
+      ui.notifications.info(`Melting Pot: disabled automation for ${count} combatant(s).`);
       this.render({force: true});
     }
   };
@@ -197,4 +235,51 @@ function buildEntries() {
     }
   }
   return entries;
+}
+
+/** Collect both the base Actor and any synthetic token Actors matching `actorId`. */
+function allActorsForId(actorId) {
+  const out = new Set();
+  const base = game.actors?.get?.(actorId);
+  if ( base ) out.add(base);
+  for ( const c of game.combat?.combatants ?? [] ) {
+    if ( c.actor?.id === actorId ) out.add(c.actor);
+  }
+  for ( const p of canvas.tokens?.placeables ?? [] ) {
+    const a = p.document?.actor ?? p.actor;
+    if ( a?.id === actorId ) out.add(a);
+  }
+  return [...out];
+}
+
+/**
+ * Bulk-update opt-in across all combatants in the active encounter (or all tokens
+ * on the active scene when no combat is running).
+ * @param {"all"|"hostiles"|"none"} mode
+ * @returns {Promise<number>} count of distinct actor IDs updated
+ */
+export async function automateAllActors(mode = "all") {
+  const entries = buildEntries();
+  const D = CONST.TOKEN_DISPOSITIONS;
+  let count = 0;
+  for ( const entry of entries ) {
+    const disposition = entry.actor.getDisposition?.() ?? entry.actor.prototypeToken?.disposition ?? D.NEUTRAL;
+    const shouldOptIn = (mode === "all")
+      ? true
+      : (mode === "hostiles")
+        ? (disposition === D.HOSTILE)
+        : false;
+    for ( const actor of allActorsForId(entry.actorId) ) {
+      await setOptIn(actor, shouldOptIn);
+    }
+    if ( (mode === "none") || shouldOptIn ) count++;
+  }
+  if ( (mode === "all") || (mode === "hostiles") ) {
+    if ( !getSetting(SETTINGS.ENABLE) ) await setSetting(SETTINGS.ENABLE, true);
+    if ( game.combat?.started ) {
+      await maybeAutomateTurn(game.combat, `panel:${mode}`);
+    }
+  }
+  log(`bulk automation (${mode}) → ${count} actor(s)`);
+  return count;
 }

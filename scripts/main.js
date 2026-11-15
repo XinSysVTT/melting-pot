@@ -5,7 +5,7 @@
  */
 import {MODULE_ID, SETTINGS} from "./settings.js";
 import {registerSettings, setSetting, getSetting} from "./settings.js";
-import {registerEngineHooks, forceAutomateCurrentTurn} from "./engine.js";
+import {registerEngineHooks, forceAutomateCurrentTurn, evaluateCombatEnd} from "./engine.js";
 import {registerReactionHooks} from "./reaction.js";
 import {registerAttributionHooks} from "./attribution.js";
 import {registerMoraleHooks} from "./morale.js";
@@ -13,7 +13,7 @@ import {registerMemoryHooks} from "./memory.js";
 import {restoreBlockState} from "./snapshot.js";
 import {registerDebriefHooks} from "./debrief.js";
 import * as trace from "./trace.js";
-import {registerUIHooks, openPanel} from "./ui.js";
+import {registerUIHooks, openPanel, automateAllActors} from "./ui.js";
 import {registerSheetHooks} from "./sheet.js";
 import {setFocus, clearFocus} from "./focus.js";
 import * as compat from "./compat.js";
@@ -47,8 +47,12 @@ Hooks.once("ready", () => {
     forceAutomateTurn: forceAutomateCurrentTurn,
     undoBlock: () => restoreBlockState(game.combat),
     openPanel,
+    automateAll: () => automateAllActors("all"),
+    automateHostiles: () => automateAllActors("hostiles"),
+    disableAll: () => automateAllActors("none"),
     setFocus: async (tokenId) => { await setFocus(game.combat, tokenId); },
     clearFocus: () => clearFocus(game.combat),
+    evaluateCombatEnd: (combat = game.combat) => evaluateCombatEnd(combat),
     trace
   };
   log("public API exposed — game.modules.get('melting-pot').api");
@@ -102,6 +106,10 @@ function registerKeybindings() {
     restricted: true,
     default: [],
     onDown: async () => {
+      if ( !game.combat?.started ) {
+        ui.notifications.warn("Melting Pot: no active combat to undo.");
+        return;
+      }
       const result = await restoreBlockState(game.combat);
       ui.notifications.info(`Melting Pot: restored ${result.restored} combatants.`);
     }

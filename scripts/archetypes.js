@@ -120,10 +120,10 @@ export function inferenceLine(actor) {
 export function inferArchetypeDetailed(actor, spells = null) {
   const knownSpells = spells ?? compat.spellActions(actor);
   const rangedSpells = knownSpells.filter(a =>
-    a.usage?.isAttack && Number.isFinite(a.range?.maximum) && (a.range.maximum >= 10));
+    compat.isAttackAction(a) && Number.isFinite(a.range?.maximum) && (a.range.maximum >= 10));
   const weapons = compat.equippedWeapons(actor);
   const rangedWeapons = weapons.filter(w => {
-    const max = w?.system?.range?.maximum;
+    const max = compat.weaponRangeFeet(w);
     return Number.isFinite(max) && (max >= 15);
   });
   const meleeWeapons = weapons.length - rangedWeapons.length;
@@ -139,7 +139,7 @@ export function inferArchetypeDetailed(actor, spells = null) {
         text: `${rangedSpells.length} ranged spell${rangedSpells.length > 1 ? "s" : ""}`});
     }
     for ( const w of rangedWeapons ) {
-      const max = w?.system?.range?.maximum;
+      const max = compat.weaponRangeFeet(w);
       reasons.push({key: "PANEL.Infer.RangedWeapon", name: w.name, range: max,
         text: `${w.name} (${max} ft)`});
     }

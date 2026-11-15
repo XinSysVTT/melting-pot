@@ -31,6 +31,9 @@ let _boundaryChain = Promise.resolve();
 /** Duplicate-execution locks keyed by combat:combatant:round:turn. */
 const _activeTurns = new Set();
 
+/** Combats whose end-of-encounter notification/action has already fired. */
+const _endedCombats = new Set();
+
 /** Consecutive dead/incapacitated auto-skips, reset whenever a turn actually runs. */
 let _autoSkips = 0;
 const MAX_AUTO_SKIPS = 20;
@@ -78,7 +81,23 @@ export function registerEngineHooks() {
   Hooks.on("combatTurnChange", (combat) => {
     _enqueue("combatTurnChange", () => maybeAutomateTurn(combat, "combatTurnChange"));
   });
-  Hooks.on("deleteCombat", () => _activeTurns.clear());
+  Hooks.on("deleteCombat", (combat) => {
+    _activeTurns.clear();
+    if ( combat?.id ) _endedCombats.delete(combat.id);
+  });
+  Hooks.on("updateCombatant", (combatant) => {
+    const combat = combatant?.combat ?? game.combat;
+    if ( combat?.started && game.user.isGM ) {
+      _enqueue("combatEndCheck:combatant", () => checkCombatEnd(combat));
+    }
+  });
+  Hooks.on("updateActor", (actor) => {
+    const combat = game.combat;
+    if ( !combat?.started || !game.user.isGM ) return;
+    if ( (combat.combatants ?? []).some(c => c.actor?.id === actor.id) ) {
+      _enqueue("combatEndCheck:actor", () => checkCombatEnd(combat));
+    }
+  });
 }
 
 function _enqueue(label, fn) {
@@ -109,6 +128,100 @@ export async function forceAutomateCurrentTurn() {
 }
 
 /* -------------------------------------------- */
+/*  Combat end detection                        */
+/* -------------------------------------------- */
+
+/**
+ * Evaluate whether a started two-sided combat has reached an end state
+ * (all friendlies or all hostiles defeated/dead/incapacitated).
+ * Combats that never contained both FRIENDLY and HOSTILE combatants return null
+ * so single-side tests or setup scenes do not falsely trigger combat-end.
+ * @param {Combat} combat
+ * @returns {{outcome: "victory"|"defeat"|"draw", winner: "friendlies"|"hostiles"|null, aliveFriendly: number, aliveHostile: number, round: number|null}|null}
+ */
+export function evaluateCombatEnd(combat) {
+  if ( !combat?.started || !combat?.combatants ) return null;
+  const D = CONST.TOKEN_DISPOSITIONS;
+  let totalFriendly = 0;
+  let totalHostile = 0;
+  let aliveFriendly = 0;
+  let aliveHostile = 0;
+
+  for ( const c of combat.combatants ) {
+    const actor = c?.actor;
+    if ( !actor || (actor.type === "group") ) continue;
+    const disp = c.token?.disposition
+      ?? actor.getDisposition?.()
+      ?? actor.prototypeToken?.disposition
+      ?? D.NEUTRAL;
+    const alive = !c.isDefeated && !compat.isDead(actor) && !compat.isIncapacitated(actor);
+    if ( disp === D.FRIENDLY ) {
+      totalFriendly++;
+      if ( alive ) aliveFriendly++;
+    } else if ( disp === D.HOSTILE ) {
+      totalHostile++;
+      if ( alive ) aliveHostile++;
+    }
+  }
+
+  if ( (totalFriendly === 0) || (totalHostile === 0) ) return null;
+  const round = Number.isFinite(combat.round) ? combat.round : null;
+  if ( (aliveHostile === 0) && (aliveFriendly > 0) ) {
+    return {outcome: "victory", winner: "friendlies", aliveFriendly, aliveHostile, round};
+  }
+  if ( (aliveFriendly === 0) && (aliveHostile > 0) ) {
+    return {outcome: "defeat", winner: "hostiles", aliveFriendly, aliveHostile, round};
+  }
+  if ( (aliveFriendly === 0) && (aliveHostile === 0) ) {
+    return {outcome: "draw", winner: null, aliveFriendly, aliveHostile, round};
+  }
+  return null;
+}
+
+/**
+ * Check whether combat has ended and apply the configured COMBAT_END action
+ * ("notify" pauses & whispers the GM; "end" deletes/ends the combat; "off" skips).
+ * Fires once per combat transition; clears if a downed combatant is revived.
+ * @param {Combat} combat
+ * @returns {Promise<object|null>} the end status if combat has ended, else null
+ */
+export async function checkCombatEnd(combat) {
+  if ( !combat?.started ) return null;
+  const mode = getSetting(SETTINGS.COMBAT_END) ?? "notify";
+  if ( mode === "off" ) return null;
+
+  const status = evaluateCombatEnd(combat);
+  const key = combat.id ?? "__default__";
+  if ( !status ) {
+    _endedCombats.delete(key);
+    return null;
+  }
+  if ( _endedCombats.has(key) ) return status;
+  _endedCombats.add(key);
+
+  const roundLabel = status.round ?? "?";
+  const keyName = status.outcome === "victory" ? "NOTIFY.CombatEndVictory"
+    : status.outcome === "defeat" ? "NOTIFY.CombatEndDefeat"
+    : "NOTIFY.CombatEndDraw";
+  const message = game.i18n.format(keyName, {round: roundLabel});
+  log(`combat end detected (${status.outcome}, round ${roundLabel})`);
+  compat.whisperGM(message);
+  ui.notifications.info(message);
+  Hooks.callAll("meltingPotCombatEnd", combat, status);
+
+  if ( mode === "end" ) {
+    if ( typeof combat.delete === "function" ) {
+      await combat.delete();
+    } else if ( typeof combat.endCombat === "function" ) {
+      await combat.endCombat();
+    }
+  } else if ( !game.paused && (typeof game.togglePause === "function") ) {
+    await game.togglePause(true);
+  }
+  return status;
+}
+
+/* -------------------------------------------- */
 /*  Turn gating                                 */
 /* -------------------------------------------- */
 
@@ -124,6 +237,8 @@ export async function maybeAutomateTurn(combat, source) {
   const combatant = combat?.combatant;
   const actor = combatant?.actor;
   if ( !actor || !combat?.started ) return;
+
+  if ( await checkCombatEnd(combat) ) return;
 
   // A trigger without a valid tracker position cannot key the duplicate lock or
   // the trace row — round transitions momentarily null these (live capture:
@@ -227,6 +342,7 @@ export async function maybeAutomateTurn(combat, source) {
       compat.whisperGM(`${actor.name}: automated turn finished in ${seconds}s.`);
     }
     // Optional hands-off mode: advance to the next combatant automatically
+    if ( await checkCombatEnd(combat) ) return;
     if ( getSetting(SETTINGS.AUTOCYCLE) && combat?.started && !game.paused ) {
       await delay(getSetting(SETTINGS.TURN_DELAY));
       await combat.nextTurn();
@@ -290,7 +406,7 @@ export async function maybeAutomateTurn(combat, source) {
  *                             trace row (the tracker already emitted a timedOut row)
  */
 async function runTurn(actor, combatant, combat = game.combat, abort = null) {
-  const tokenDocument = compat.getTokenDocument(actor) ?? combatant?.token ?? null;
+  const tokenDocument = combatant?.token ?? compat.getTokenDocument(actor) ?? null;
   if ( !tokenDocument ) {
     ui.notifications.warn(game.i18n.format("NOTIFY.NoToken", {name: actor.name}));
     return;
@@ -328,7 +444,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     if ( compat.isDead(actor) || compat.isIncapacitated(actor) ) break;
     if ( compat.actionPoints(actor).value <= 0 ) break;
 
-    const snap = snapshot(actor);
+    const snap = snapshot(actor, tokenDocument);
     if ( !snap ) break;
 
     const moraleState = stateFor(actor, combat);
@@ -414,6 +530,12 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
           feetMoved += result.moved;
           budgetFeet -= result.moved;
           actionsTaken++;
+          // A token hidden only by GM placement / False Appearance (no active
+          // invisible/sneak/subtle-hide effect) reveals itself as soon as it moves
+          if ( ((tokenDocument.hidden === true) || (combatant?.hidden === true))
+            && !compat.isConcealed(actor, {moving: true}) ) {
+            await compat.revealToken(tokenDocument, combatant);
+          }
           // One retreat hop per turn: kiting stops to fight, fleeing has its distance —
           // running on hopped until the ACTION_CAP in the live run
           if ( (plan.reason === "kite") || (plan.reason === "flee") ) budgetFeet = 0;
@@ -433,6 +555,10 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         rejected.add(plan.actionId);
         continue; // try the next filler / end the turn
       }
+      if ( ((tokenDocument.hidden === true) || (combatant?.hidden === true))
+        && !compat.isConcealed(actor) ) {
+        await compat.revealToken(tokenDocument, combatant);
+      }
       break; // filler ends the turn by definition
     } else {
       const before = compat.actionPoints(actor).value;
@@ -449,6 +575,12 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         continue; // try the next-best attack
       }
       actionsTaken++;
+      // An ambusher that launches an offensive attack (or acts without concealment)
+      // reveals its token and combatant entry on the canvas
+      if ( ((tokenDocument.hidden === true) || (combatant?.hidden === true))
+        && (plan.target || !compat.isConcealed(actor)) ) {
+        await compat.revealToken(tokenDocument, combatant);
+      }
       // A self-buff counts as spent only once it actually went through
       if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${actor.id}:${plan.actionId}`);
       // One search per turn at a last-known position — then the filler defends
@@ -457,8 +589,9 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
       // before the enemy can answer, if Action Points remain
       if ( (b0?.profile?.id === "skirmisher") && (compat.actionPoints(actor).value >= 2) && plan.target ) {
         const escape = compat.actions(actor)?.escape;
-        const stillEngaged = plan.target.actor.getActiveTokens(true, true)[0]
-          ? (compat.distanceFeet(tokenDocument, plan.target.actor.getActiveTokens(true, true)[0]?.document ?? plan.target.actor.getActiveTokens(true, true)[0]) <= (actor.system?.movement?.engagement ?? 5))
+        const targetToken = plan.target.tokenDocument ?? compat.getToken(plan.target.actor);
+        const stillEngaged = targetToken
+          ? (compat.distanceFeet(tokenDocument, targetToken?.document ?? targetToken) <= (actor.system?.movement?.engagement ?? 5))
           : false;
         if ( escape && !rejected.has("escape") && compat.isAffordable(escape, actor)
           && compat.canActorUseAction(actor, "escape") && stillEngaged ) {
@@ -472,7 +605,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
                 profile: {...b0.profile, standoffPct: 0.8, prefersRanged: false},
                 reason: "kite",
                 desiredRange: (actor.system?.movement?.engagement ?? 5) * 2
-              }, Math.max(compat.turnMovementFeet(actor) - Math.round(compat.distanceFeet(tokenDocument, plan.target.actor.getActiveTokens(true, true)[0]?.document ?? tokenDocument)), 0) || 10);
+              }, Math.max(compat.turnMovementFeet(actor) - Math.round(compat.distanceFeet(tokenDocument, targetToken?.document ?? tokenDocument)), 0) || 10);
               verticalMoved += Number(step?.verticalFt ?? 0);
               if ( step.moved > 0 ) { feetMoved += step.moved; actionsTaken++; }
           } else {

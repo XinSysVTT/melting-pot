@@ -28,11 +28,24 @@ export async function executePlan(actor, plan, {tokenDocument} = {}) {
   const pending = compat.latestActionMessage(actor); // actor-scoped only — a global scan could confirm another combatant's action mid-race
   if ( pending ) {
     // Lethal-blow guard: a blow that would drop the target to 0 health is left for
-    // the GM to confirm by hand (so nothing dies without a human decision)
-    if ( plan.target && getSetting(SETTINGS.LETHAL_GUARD) && isLethalBlow(pending, plan.target) ) {
-      compat.whisperGM(game.i18n.format("NOTIFY.LethalBlow", {actor: actor.name, target: plan.target.actor.name}));
-      if ( getSetting(SETTINGS.PAUSE_ON_ERROR) ) await game.togglePause(true);
-      return {rejected: false, heldForConfirm: true};
+    // the GM to confirm by hand (so nothing dies without a human decision).
+    // Mode: "both" = all targets, "friendlies" = only friendly/neutral targets,
+    // "hostiles" = only hostile targets, "off" = never hold.
+    if ( plan.target && isLethalBlow(pending, plan.target) ) {
+      const guardMode = getSetting(SETTINGS.LETHAL_GUARD);
+      const targetDisp = plan.target.actor?.getDisposition?.()
+        ?? plan.target.actor?.prototypeToken?.disposition
+        ?? CONST.TOKEN_DISPOSITIONS.NEUTRAL;
+      const isHostile = targetDisp === CONST.TOKEN_DISPOSITIONS.HOSTILE;
+      const shouldGuard = (guardMode === "both")
+        || (guardMode === "friendlies" && !isHostile)
+        || (guardMode === "hostiles" && isHostile)
+        || (guardMode === true); // legacy boolean true → guard everything
+      if ( shouldGuard ) {
+        compat.whisperGM(game.i18n.format("NOTIFY.LethalBlow", {actor: actor.name, target: plan.target.actor.name}));
+        if ( getSetting(SETTINGS.PAUSE_ON_ERROR) ) await game.togglePause(true);
+        return {rejected: false, heldForConfirm: true};
+      }
     }
     debug("executor: confirming message", pending.id);
     await compat.confirmActionMessage(pending);

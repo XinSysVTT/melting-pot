@@ -9,12 +9,25 @@
     Debug logging
   </label>
   <label title="{{localize 'PANEL.LethalGuardHint'}}">
-    <input type="checkbox" name="lethalGuard" {{checked lethalGuard}}>
-    {{localize "PANEL.LethalGuard"}}
+    <span class="mp-fieldlabel">{{localize "PANEL.LethalGuard"}}</span>
+    <select name="lethalGuard">
+      <option value="both" {{#if (eq lethalGuard "both")}}selected{{/if}}>{{localize "PANEL.LethalGuardBoth"}}</option>
+      <option value="friendlies" {{#if (eq lethalGuard "friendlies")}}selected{{/if}}>{{localize "PANEL.LethalGuardFriendlies"}}</option>
+      <option value="hostiles" {{#if (eq lethalGuard "hostiles")}}selected{{/if}}>{{localize "PANEL.LethalGuardHostiles"}}</option>
+      <option value="off" {{#if (eq lethalGuard "off")}}selected{{/if}}>{{localize "PANEL.LethalGuardOff"}}</option>
+    </select>
   </label>
   <label title="{{localize 'PANEL.HiddenPursuitHint'}}">
     <input type="checkbox" name="hiddenPursuit" {{checked hiddenPursuit}}>
     {{localize "PANEL.HiddenPursuit"}}
+  </label>
+  <label title="{{localize 'PANEL.CombatEndHint'}}">
+    <span class="mp-fieldlabel">{{localize "PANEL.CombatEnd"}}</span>
+    <select name="combatEnd">
+      <option value="notify" {{#if (eq combatEnd "notify")}}selected{{/if}}>{{localize "PANEL.CombatEndNotify"}}</option>
+      <option value="end" {{#if (eq combatEnd "end")}}selected{{/if}}>{{localize "PANEL.CombatEndAuto"}}</option>
+      <option value="off" {{#if (eq combatEnd "off")}}selected{{/if}}>{{localize "PANEL.CombatEndOff"}}</option>
+    </select>
   </label>
   <label title="{{localize 'PANEL.FocusHint'}}">
     <span class="mp-fieldlabel">{{localize "PANEL.FocusLabel"}}</span>
@@ -28,10 +41,25 @@
 </div>
 
 <div class="mp-section">
-  {{#if combatActive}}
-    {{localize "PANEL.CombatantsHeader"}}
-  {{else}}
-    {{localize "PANEL.SceneTokensHeader"}}
+  <span class="mp-section-title">
+    {{#if combatActive}}
+      {{localize "PANEL.CombatantsHeader"}}
+    {{else}}
+      {{localize "PANEL.SceneTokensHeader"}}
+    {{/if}}
+  </span>
+  {{#if entries.length}}
+    <div class="mp-bulk-actions">
+      <button type="button" data-action="automateAll" title="{{localize 'PANEL.AutomateAllHint'}}">
+        <i class="fa-solid fa-check-double"></i> {{localize "PANEL.AutomateAll"}}
+      </button>
+      <button type="button" data-action="automateHostiles" title="{{localize 'PANEL.AutomateHostilesHint'}}">
+        <i class="fa-solid fa-skull"></i> {{localize "PANEL.AutomateHostiles"}}
+      </button>
+      <button type="button" data-action="disableAll" title="{{localize 'PANEL.DisableAllHint'}}">
+        <i class="fa-solid fa-ban"></i> {{localize "PANEL.DisableAll"}}
+      </button>
+    </div>
   {{/if}}
 </div>
 

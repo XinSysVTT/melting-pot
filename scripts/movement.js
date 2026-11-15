@@ -25,11 +25,30 @@ export function tokenRadiusCells(doc) {
 
 /** Center distance (in cells) at which two creatures' edges just touch. */
 export function separationCells(a, b) {
-  return tokenRadiusCells(a) + tokenRadiusCells(b);
+  const half = (doc) => Math.max(1, (doc?.width ?? 1) / 2);
+  return half(a) + half(b);
+}
+
+/** True half-width sum (in cells) below which two square token footprints physically overlap. */
+function physicalSeparationCells(a, b) {
+  const half = (doc) => Math.max(0.5, (doc?.width ?? 1) / 2);
+  return half(a) + half(b);
+}
+
+/** Does placing `selfDoc` at `point` physically overlap `doc` (or violate spacing when `!physicalOnly`)? */
+function tokenBlocksPoint(selfDoc, point, doc, size, {physicalOnly = false} = {}) {
+  const other = tokenCenter(doc);
+  const dxCells = Math.abs(other.x - point.x) / size;
+  const dyCells = Math.abs(other.y - point.y) / size;
+  const minPhysical = physicalSeparationCells(selfDoc, doc) - 0.49;
+  if ( Math.max(dxCells, dyCells) < minPhysical ) return true;
+  if ( physicalOnly ) return false;
+  const minCells = separationCells(selfDoc, doc) - 0.51;
+  return Math.hypot(dxCells, dyCells) < minCells;
 }
 
 /** Would the actor's token visually overlap another creature's? (The current
- *  target is excluded — standing next to it is the whole point.) */
+ *  target is excluded unless physically overlapping its footprint.) */
 export function isOverlapping(selfDoc, targetDoc = null) {
   return stackMatesOf(selfDoc, targetDoc).length > 0;
 }
@@ -43,31 +62,46 @@ function stackMatesOf(selfDoc, targetDoc) {
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
     if ( selfDoc && (doc.id === selfDoc.id) ) continue;
-    if ( targetDoc && (doc.id === targetDoc.id) ) continue;
-    const sepPx = (separationCells(selfDoc, doc) - 0.51) * g.size;
-    const c = tokenCenter(doc);
-    if ( Math.hypot(c.x - selfCenter.x, c.y - selfCenter.y) < sepPx ) mates.push(doc);
+    if ( doc.actor && compat.isDead(doc.actor) ) continue;
+    const isTarget = !!(targetDoc && (doc.id === targetDoc.id));
+    if ( tokenBlocksPoint(selfDoc, selfCenter, doc, g.size, {physicalOnly: isTarget}) ) {
+      mates.push(doc);
+    }
   }
   return mates;
 }
 
 /**
- * Is a cell free? A cell is occupied when any creature (other than the mover and
- * the skipped docs — self and the current target) would overlap it: center distance
- * closer than the two footprints allow. Edge-to-edge contact is allowed — that is
- * exactly what melee engagement looks like for wide tokens.
+ * Is a cell free? A cell is occupied when any creature (other than the mover)
+ * would overlap it: center distance closer than the two footprints allow.
+ * Even when a target is in `skipDocs`, its physical square footprint cannot be
+ * entered — tokens may stand edge-to-edge with their target, never inside it.
  */
 export function isOccupied(cell, selfDoc, skipDocs = []) {
   const g = compat.gridInfo();
   const candidate = cellCenter(cell, g.size);
+  const selfCenter = selfDoc ? tokenCenter(selfDoc) : null;
   const skipIds = new Set([selfDoc?.id, ...skipDocs.map(d => d?.id).filter(Boolean)]);
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
-    if ( skipIds.has(doc.id) ) continue;
-    const other = tokenCenter(doc);
-    const minCells = separationCells(selfDoc, doc) - 0.51;
-    const cellsAway = Math.hypot(other.x - candidate.x, other.y - candidate.y) / g.size;
-    if ( cellsAway < minCells ) return true;
+    if ( doc.id === selfDoc?.id ) continue;
+    if ( doc.actor && compat.isDead(doc.actor) ) continue;
+    const skipped = skipIds.has(doc.id);
+    if ( skipped ) {
+      // Never allow stepping into a target's physical footprint (unless already
+      // stacked on it and stepping strictly outward).
+      if ( tokenBlocksPoint(selfDoc, candidate, doc, g.size, {physicalOnly: true}) ) {
+        if ( selfCenter && tokenBlocksPoint(selfDoc, selfCenter, doc, g.size, {physicalOnly: true}) ) {
+          const other = tokenCenter(doc);
+          const startCheb = Math.max(Math.abs(other.x - selfCenter.x), Math.abs(other.y - selfCenter.y)) / g.size;
+          const nextCheb = Math.max(Math.abs(other.x - candidate.x), Math.abs(other.y - candidate.y)) / g.size;
+          if ( nextCheb > startCheb + 0.01 ) continue;
+        }
+        return true;
+      }
+      continue;
+    }
+    if ( tokenBlocksPoint(selfDoc, candidate, doc, g.size) ) return true;
   }
   return false;
 }
@@ -96,17 +130,45 @@ export function engageCell(selfCell, targetCell, selfDoc, targetDoc, avoid = nul
   const g = compat.gridInfo();
   const targetCenter = cellCenter(targetCell, g.size);
   const selfCenter = cellCenter(selfCell, g.size);
-  const desired = separationCells(selfDoc, targetDoc) - 0.51; // edges touching
-  const maxRing = tokenRadiusCells(targetDoc) + tokenRadiusCells(selfDoc) + 1;
-  const candidates = ringAround(targetCell, maxRing)
+  const minContact = physicalSeparationCells(selfDoc, targetDoc);
+  // Desired distance: edges touching, but never closer than physical non-overlap allows.
+  // On microgrids with odd-width tokens (e.g. width 3 + width 4), the physical half-width
+  // sum can exceed the separation formula — desired must be at least minContact or no cell
+  // can satisfy both the Chebyshev non-overlap filter and the distance band filter.
+  const desired = Math.max(separationCells(selfDoc, targetDoc) - 0.51, minContact);
+  const selfDist = Math.hypot(selfCenter.x - targetCenter.x, selfCenter.y - targetCenter.y) / g.size;
+  const selfCheb = Math.max(Math.abs(selfCenter.x - targetCenter.x), Math.abs(selfCenter.y - targetCenter.y)) / g.size;
+  if ( targetDoc && (selfCheb >= minContact - 0.49) && (Math.abs(selfDist - desired) <= 0.75) ) {
+    return null;
+  }
+  // Search enough rings to cover the desired engagement distance plus margin.
+  // On microgrids (1 ft/cell) with large tokens (width 4) the contact ring is far
+  // from the target center — the old fixed maxRing missed it entirely.
+  const maxRing = Math.ceil(desired) + 2;
+  debug("engageCell: desired=", desired.toFixed(2), "minContact=", minContact.toFixed(2),
+    "selfDist=", selfDist.toFixed(2), "maxRing=", maxRing,
+    "selfW=", selfDoc?.width, "targetW=", targetDoc?.width);
+  const allCells = ringAround(targetCell, maxRing);
+  const candidates = allCells
     .map(c => {
       const center = cellCenter(c, g.size);
-      return {cell: c, center, dist: Math.hypot(center.x - targetCenter.x, center.y - targetCenter.y) / g.size};
+      const dx = Math.abs(center.x - targetCenter.x) / g.size;
+      const dy = Math.abs(center.y - targetCenter.y) / g.size;
+      return {
+        cell: c,
+        center,
+        cheb: Math.max(dx, dy),
+        dist: Math.hypot(center.x - targetCenter.x, center.y - targetCenter.y) / g.size
+      };
     })
+    .filter(o => o.cheb >= minContact - 0.49)
     .filter(o => Math.abs(o.dist - desired) <= 0.75)
     .filter(o => !isOccupied(o.cell, selfDoc, [targetDoc]))
-    .filter(o => o.dist < (Math.hypot(selfCenter.x - targetCenter.x, selfCenter.y - targetCenter.y) / g.size) - 0.01)
+    .filter(o => o.dist < selfDist - 0.01)
     .sort((a, b) => Math.hypot(a.center.x - selfCenter.x, a.center.y - selfCenter.y) - Math.hypot(b.center.x - selfCenter.x, b.center.y - selfCenter.y));
+  if ( !candidates.length ) {
+    debug("engageCell: 0 candidates after filters (allCells=", allCells.length, ")");
+  }
   const safe = avoid ? candidates.filter(o => !avoid(o.cell)) : candidates;
   return (safe[0] ?? candidates[0])?.cell ?? null;
 }
@@ -213,7 +275,9 @@ export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc
   const key = (c) => `${c.col},${c.row}`;
   const walkable = (cell) => {
     if ( bounds && ((cell.col < 0) || (cell.row < 0) || (cell.col >= maxCols) || (cell.row >= maxRows)) ) return false;
-    if ( (cell.col === goalCell.col) && (cell.row === goalCell.row) ) return true; // the goal is always enterable
+    if ( (cell.col === goalCell.col) && (cell.row === goalCell.row) ) {
+      return !isOccupied(cell, selfDoc, [targetDoc, ...stackMates]);
+    }
     if ( avoid && avoid(cell) ) return false; // feared ground is crossed only at the goal itself
     return !isOccupied(cell, selfDoc, [targetDoc, ...stackMates]);
   };
@@ -235,6 +299,7 @@ export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc
       if ( parents.has(k) ) continue;
       if ( !walkable(n) ) continue;
       if ( wallBetween(selfDoc, cur, n, g.size) ) continue; // wall in the way — route around
+      if ( segmentBlockedByToken(selfDoc, cur, n, g.size, [targetDoc, ...stackMates]) ) continue;
       parents.set(k, cur);
       queue.push(n);
     }
@@ -254,18 +319,25 @@ export function approachStep(selfCell, goalCell, maxHopCells, selfDoc, targetDoc
 
 /**
  * The farthest cell along a BFS path (capped at maxHopCells steps) whose
- * straight-line distance from the start still fits the remaining stride budget.
+ * straight-line distance from the start still fits the remaining stride budget
+ * and does not pass through a wall or another token's footprint.
  * Straight-line is the right measure — that is the displacement the engine books.
  * Prefixes may zigzag, so every cell is measured individually and the last one
  * inside the budget wins. Null when even the first step is unaffordable.
  */
-function hopWithinBudget(path, selfCell, maxHopCells, budgetFeet, distance) {
+function hopWithinBudget(path, selfCell, maxHopCells, budgetFeet, distance, selfDoc = null, targetDoc = null, size = null) {
   const maxCells = budgetFeet / distance;
   let hop = null;
   const n = Math.min(maxHopCells, path.length);
+  const skip = targetDoc ? [targetDoc, ...stackMatesOf(selfDoc, targetDoc)] : stackMatesOf(selfDoc, null);
   for ( let i = 0; i < n; i++ ) {
     const c = path[i];
-    if ( Math.hypot(c.col - selfCell.col, c.row - selfCell.row) <= maxCells ) hop = c;
+    if ( Math.hypot(c.col - selfCell.col, c.row - selfCell.row) > maxCells ) continue;
+    if ( selfDoc && size && (i > 0) ) {
+      if ( wallBetween(selfDoc, selfCell, c, size) ) break;
+      if ( segmentBlockedByToken(selfDoc, selfCell, c, size, skip) ) break;
+    }
+    hop = c;
   }
   return hop;
 }
@@ -378,6 +450,29 @@ export async function moveTowards(snap, plan, budgetFeet) {
           : engageCell(selfCell, targetCell, snap.self, targetDoc, avoidThreat);
 
   if ( !goalCell || sameCell(goalCell, selfCell) ) {
+    // Planar-adjacent (or boxed in) but vertically separated: the elevation-aware
+    // approach can still close the gap by descending or climbing in place.
+    // engageCell only returns strictly closer cells, so a flier hovering directly
+    // over its prey has no planar goal — without this fallback it dead-ended in
+    // defend instead of landing (the exact scenario the elevation approach
+    // exists for). Gates on vertical capability: only flying creatures descend
+    // from height, grounded creatures climb only small gaps or climbable surfaces.
+    const desiredElevation = plan.desiredElevation;
+    if ( Number.isFinite(desiredElevation) ) {
+      const elevBefore = Number(selfDoc.elevation ?? 0);
+      const elevDelta = desiredElevation - elevBefore;
+      const vAction = compat.verticalAction(selfDoc.actor, elevDelta);
+      if ( vAction && Math.abs(elevDelta) > 0.5 ) {
+        await compat.changeTokenElevation(selfDoc, desiredElevation);
+        await delay(TUNING.movement.commitSettleMs);
+        const verticalFt = Number(selfDoc.elevation ?? 0) - elevBefore;
+        if ( verticalFt !== 0 ) {
+          debug(`movement: vertical-only ${verticalFt > 0 ? "climb" : "descend"} ${Math.abs(Math.round(verticalFt))} ft (no planar goal, action=${vAction})`);
+          await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
+          return {moved: 0, verticalFt, reason: "moved"};
+        }
+      }
+    }
     debug(`movement: no goal (goal=${JSON.stringify(goalCell)}, self=${JSON.stringify(selfCell)}, target=${JSON.stringify(targetCell)})`);
     return {moved: 0, verticalFt: 0, reason: "no-goal"};
   }
@@ -399,14 +494,17 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // A directly reachable goal is within maxHopCells ≤ budgetCells, so its straight
   // line never exceeds budgetFeet — no clamp needed on this branch.
   let destinationCell = goalCell;
-  if ( (goalDist > maxHopCells) || wallBetween(selfDoc, selfCell, goalCell, size) ) {
+  const directSkip = targetDoc ? [targetDoc, ...stackMatesOf(selfDoc, targetDoc)] : stackMatesOf(selfDoc, null);
+  if ( (goalDist > maxHopCells)
+    || wallBetween(selfDoc, selfCell, goalCell, size)
+    || segmentBlockedByToken(selfDoc, selfCell, goalCell, size, directSkip) ) {
     let step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc, avoidThreat);
     if ( !step.cell && avoidThreat ) step = approachStep(selfCell, goalCell, maxHopCells, snap.self, targetDoc); // singed beats frozen
     if ( !step.cell ) {
       debug("movement: no path toward goal (best effort failed)");
       return {moved: 0, verticalFt: 0, reason: "no-path"};
     }
-    destinationCell = hopWithinBudget(step.path ?? [step.cell], selfCell, maxHopCells, budgetFeet, distance);
+    destinationCell = hopWithinBudget(step.path ?? [step.cell], selfCell, maxHopCells, budgetFeet, distance, snap.self, targetDoc, size);
     if ( !destinationCell ) {
       debug(`movement: next hop exceeds the remaining ${budgetFeet}ft budget — no move`);
       return {moved: 0, verticalFt: 0, reason: "no-budget"};
@@ -424,12 +522,16 @@ export async function moveTowards(snap, plan, budgetFeet) {
   const elevBefore = Number(selfDoc.elevation ?? 0);
   await faceTowards(selfDoc, destination);
   // Approach moves also travel vertically toward the target's elevation: a hovering
-  // drake descends as it closes, a hunter climbs. The workflow clamps each hop to
-  // what the creature's stride and the terrain surfaces actually allow, and
-  // resolves false when it cannot proceed — same accounting as planar moves.
-  const elevation = (plan.desiredElevation != null)
-    ? { elevation: plan.desiredElevation, action: (plan.desiredElevation < elevBefore) ? "fly" : "climb" }
-    : null;
+  // drake descends as it closes, a hunter climbs toward a ledge. Gates on vertical
+  // capability: only flying creatures use "fly", grounded creatures use "climb"
+  // (surface-validated by the system), and creatures that cannot reach the target
+  // elevation travel horizontally only — they will not teleport to a cliff top.
+  let elevation = null;
+  if ( plan.desiredElevation != null ) {
+    const elevDelta = plan.desiredElevation - elevBefore;
+    const vAction = compat.verticalAction(selfDoc.actor, elevDelta);
+    if ( vAction ) elevation = { elevation: plan.desiredElevation, action: vAction };
+  }
   const completed = await compat.moveTokenTo(selfDoc, destination.x, destination.y, elevation ?? {});
   await delay(TUNING.movement.commitSettleMs);
   const after = tokenCenter(selfDoc);
@@ -466,6 +568,46 @@ function pxToFeet(px, size, distance) {
  *  Unavailable collision testing counts as clear (no behavior change). */
 function wallBetween(selfDoc, cellA, cellB, size) {
   return compat.moveBlocked(selfDoc, cellCenter(cellA, size), cellCenter(cellB, size)) === true;
+}
+
+/**
+ * Does a straight-line segment between `cellA` and `cellB` pass through another
+ * token's footprint? Samples points along the segment and checks footprint/spacing
+ * overlap against active tokens on the canvas.
+ */
+function segmentBlockedByToken(selfDoc, cellA, cellB, size, skipDocs = []) {
+  if ( !selfDoc || sameCell(cellA, cellB) ) return false;
+  const pointA = cellCenter(cellA, size);
+  const pointB = cellCenter(cellB, size);
+  const spanCells = Math.hypot(cellB.col - cellA.col, cellB.row - cellA.row);
+  const steps = Math.max(2, Math.ceil(spanCells * 4));
+  const skipIds = new Set([selfDoc?.id, ...skipDocs.map(d => d?.id).filter(Boolean)]);
+
+  for ( const placeable of canvas.tokens?.placeables ?? [] ) {
+    const doc = placeable.document ?? placeable;
+    if ( doc.id === selfDoc?.id ) continue;
+    if ( doc.actor && compat.isDead(doc.actor) ) continue;
+    const physicalOnly = skipIds.has(doc.id);
+    const other = tokenCenter(doc);
+    const startBlocked = tokenBlocksPoint(selfDoc, pointA, doc, size, {physicalOnly});
+    const startCheb = Math.max(Math.abs(other.x - pointA.x), Math.abs(other.y - pointA.y)) / size;
+
+    for ( let i = 1; i <= steps; i++ ) {
+      const t = i / steps;
+      const pt = {
+        x: pointA.x + (pointB.x - pointA.x) * t,
+        y: pointA.y + (pointB.y - pointA.y) * t
+      };
+      if ( tokenBlocksPoint(selfDoc, pt, doc, size, {physicalOnly}) ) {
+        if ( startBlocked ) {
+          const cheb = Math.max(Math.abs(other.x - pt.x), Math.abs(other.y - pt.y)) / size;
+          if ( cheb > startCheb + 0.01 ) continue;
+        }
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**

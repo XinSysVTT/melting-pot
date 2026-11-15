@@ -57,6 +57,7 @@ const settingDefaults = {
   "melting-pot.traceBuffer": 200,
   "melting-pot.hiddenPursuit": true,
   "melting-pot.debrief": true,
+  "melting-pot.combatEnd": "notify",
   "melting-pot.debug": false
 };
 const settingOverrides = new Map();

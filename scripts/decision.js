@@ -59,6 +59,14 @@ function buildBehaviorContext(actor, snap, ctx) {
   const ap = compat.actionPoints(actor).value;
   const registryActions = Object.values(compat.actions(actor) ?? {});
   const spells = compat.spellActions(actor);
+  // The offensive pool: registry actions (weapons, talents) + composed spell actions
+  const allOffensive = [...registryActions, ...spells];
+  const attackPool = allOffensive.filter(a =>
+    compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && !(ctx.rejected ?? new Set()).has(a.id) && compat.isAffordable(a, actor));
+  if ( !attackPool.length && allOffensive.length ) {
+    debug("attack pool EMPTY — raw actions:", registryActions.map(a =>
+      `${a.id}(atk=${compat.isAttackAction(a)},unsup=${UNSUPPORTED.has(a.id)},afford=${compat.isAffordable(a, actor)})`).join(", "));
+  }
   return {
     actor,
     snap,
@@ -77,9 +85,7 @@ function buildBehaviorContext(actor, snap, ctx) {
     prone: compat.hasStatus(actor, "prone"),
     exposed: compat.hasStatus(actor, "exposed"),
     spells,
-    // The offensive pool: registry actions (weapons, talents) + composed spell actions
-    attackPool: [...registryActions, ...spells].filter(a =>
-      compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && !(ctx.rejected ?? new Set()).has(a.id) && compat.isAffordable(a, actor))
+    attackPool
   };
 }
 
@@ -96,6 +102,10 @@ function buildBehaviorContext(actor, snap, ctx) {
  */
 export function decide(actor, snap, ctx) {
   const b = buildBehaviorContext(actor, snap, ctx);
+  debug("decide:", actor.name,
+    `AP=${b.ap} budget=${b.budgetFeet}ft enemies=${b.enemies.length} pool=${b.attackPool.length}`,
+    b.attackPool.map(a => a.id).join(",") || "(none)",
+    b.prone ? "PRONE" : "", b.exposed ? "EXPOSED" : "");
 
   // 1. Routing overrides everything: drop it all and run from the nearest threat
   if ( b.morale?.disposition === DISPOSITIONS.ROUTING ) {
@@ -237,16 +247,23 @@ export function decide(actor, snap, ctx) {
       // beneath a ledge), the elevation-aware approach can still close the gap:
       // flying creatures descend and climbing creatures ascend by their own
       // movement, no stairs required (live Verdant Paths: 46 rounds of mutual
-      // pacifism because both sides dead-ended here). The movement workflow
-      // clamps every hop to what the creature and terrain actually allow, so an
-      // actor that genuinely cannot change level makes no progress, zeroes its
-      // budget, and ends in the defend filler — the same terminal state as
-      // before, reached honestly.
-      debug("decision: cross-level target without transitions — elevation approach");
-      return {
-        type: "move", target, profile: b.profile, reason: "attack", desiredRange: 0,
-        desiredElevation: Number.isFinite(target.elevation) ? target.elevation : null
-      };
+      // pacifism because both sides dead-ended here). Gates on the creature's
+      // actual vertical capability: grounded creatures that cannot fly or climb
+      // to the target's height will not attempt the elevation change, zeroing
+      // their budget and ending in the defend filler.
+      const selfElev = Number(compat.getTokenDocument(b.actor)?.elevation ?? 0);
+      const targetElev = Number.isFinite(target.elevation) ? target.elevation : null;
+      const elevDelta = (targetElev != null) ? (targetElev - selfElev) : null;
+      const vAction = (elevDelta != null) ? compat.verticalAction(b.actor, elevDelta) : null;
+      if ( vAction ) {
+        debug(`decision: cross-level target without transitions — elevation approach (${vAction})`);
+        return {
+          type: "move", target, profile: b.profile, reason: "attack", desiredRange: 0,
+          desiredElevation: targetElev
+        };
+      }
+      debug("decision: cross-level target — creature cannot reach that elevation, defend");
+      return fillerPlan(b);
     } else {
       debug("decision: cross-level target with no usable transition and no budget — defend");
       return fillerPlan(b);
@@ -260,19 +277,35 @@ export function decide(actor, snap, ctx) {
   if ( b.budgetFeet > 0 && (tooClose || advancing) ) {
     debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${b.budgetFeet}ft)`);
     // Approach moves also adjust elevation toward the target — a hovering drake
-    // descends to engage, a ground hunter climbs toward an elevated foe. The
-    // movement workflow clamps each hop to what the creature can actually do.
+    // descends to engage, a ground hunter climbs toward an elevated foe. Only
+    // request vertical movement when the creature actually has the capability
+    // (flying status for descent, climbable surfaces for ascent).
+    let desiredElevation = null;
+    if ( !tooClose && Number.isFinite(target.elevation) ) {
+      const selfElev = Number(compat.getTokenDocument(b.actor)?.elevation ?? 0);
+      const elevDelta = target.elevation - selfElev;
+      if ( compat.verticalAction(b.actor, elevDelta) ) desiredElevation = target.elevation;
+    }
     return {
       type: "move",
       target,
       profile: b.profile,
       reason: tooClose ? "kite" : "attack",
       desiredRange: standoff,
-      desiredElevation: tooClose ? null : (Number.isFinite(target.elevation) ? target.elevation : null)
+      desiredElevation
     };
   }
 
-  // 7. Nothing left worth doing — defend with what remains, or end the turn
+  // 7. Nothing left worth doing — defend with what remains, or end the turn.
+  //    Log the reason so the GM can diagnose: the fillerPlan path should ideally
+  //    be reached only after attacking (AP remaining → defend) or when the token
+  //    is truly boxed in.
+  if ( !chosen && b.budgetFeet > 0 ) {
+    debug("decision: no attack in range AND movement gate blocked (wavering?",
+      wavering, "exposed?", b.exposed, ") → falling through to defend.");
+  } else if ( !chosen ) {
+    debug("decision: no attack in range, 0 budget → defend.");
+  }
   return fillerPlan(b);
 }
 
@@ -344,8 +377,13 @@ function pursuitPlan(b, focusTokenId) {
   debug("decision: hidden pursuit →", chosen.entry.actor.name, "@", JSON.stringify(chosen.seen.cell),
     `(${chosen.distance} cells away, age ${round - chosen.seen.round}${chosen.focused ? ", GM focus" : ""})`);
 
-  // At the last-known cell: search it once per turn, then let the filler defend
-  if ( chosen.distance <= TUNING.hidden.arrivalCells ) {
+  // At the last-known cell (or edge-contact for multi-cell footprints on microgrids):
+  // search it once per turn, then let the filler defend
+  const selfSpan = Math.max(1, Number(b.snap.self?.width) || 1, Number(b.snap.self?.height) || 1);
+  const targetSpan = Math.max(1, Number(chosen.entry.tokenDocument?.width) || 1, Number(chosen.entry.tokenDocument?.height) || 1);
+  const contactCells = Math.ceil((selfSpan + targetSpan) / 2);
+  const arrivalCells = Math.max(TUNING.hidden.arrivalCells, contactCells);
+  if ( chosen.distance <= arrivalCells ) {
     if ( b.searched ) return null;
     const search = compat.actions(b.actor)?.search;
     // "search" is in UNSUPPORTED for the offensive pool; hunting invokes it deliberately
@@ -372,11 +410,11 @@ function pursuitPlan(b, focusTokenId) {
 function standoffRange(b) {
   let max = 0;
   for ( const w of compat.equippedWeapons(b.actor) ) {
-    const r = w?.system?.range?.maximum;
+    const r = compat.weaponRangeFeet(w);
     if ( Number.isFinite(r) ) max = Math.max(max, r);
   }
   for ( const sa of b.spells ) {
-    if ( !sa.usage?.isAttack ) continue;
+    if ( !compat.isAttackAction(sa) ) continue;
     const r = sa.range?.maximum;
     if ( Number.isFinite(r) ) max = Math.max(max, r);
   }
@@ -405,13 +443,14 @@ function selectAttack(b, target) {
   const vertical = Math.abs(target.verticalDeltaFt ?? 0);
   const ranked = [];
   for ( const action of b.attackPool ) {
-    const usage = action.usage ?? {};
+    const isRanged = compat.isRangedAction(action);
+    const isMelee = compat.isMeleeAction(action);
     // Line of sight: no shooting (or swinging) through the walls of a house
     if ( target.sightBlocked === true ) continue;
-    if ( !usage.isRanged && !sameLevel ) continue; // no melee across levels
+    if ( !isRanged && !sameLevel ) continue; // no melee across levels
     const declaredMax = compat.attackRangeFeet(action, b.actor);
     let maxRange;
-    if ( usage.isRanged ) {
+    if ( isRanged ) {
       if ( !Number.isFinite(declaredMax) ) continue; // unknown ranged reach: do not gamble
       maxRange = declaredMax;
     } else {
@@ -434,7 +473,7 @@ function selectAttack(b, target) {
       if ( near < TUNING.support.aoeMinCluster ) continue;
     }
 
-    let fit = (usage.isMelee && (targetRange <= melee)) ? 2 : usage.isRanged ? 2 : 1;
+    let fit = (isMelee && (targetRange <= melee)) ? 2 : isRanged ? 2 : 1;
     if ( b.isBoss && ((action.cost?.heroism ?? 0) > 0) ) fit += 2; // spend Heroism while it lasts
     const damage = estimateDamage(action);
     ranked.push({action, fit, damage: damage ?? -1, cost: compat.actionCost(action).action});
@@ -448,7 +487,7 @@ function selectAttack(b, target) {
  *  spell item) plus flat bonuses, scaled by multiplier. Null when unknown —
  *  Crucible computes weapon pools from category + wielder at prepare time. */
 function estimateDamage(action) {
-  const fromWeapon = action?.usage?.weapon?.damage?.base;
+  const fromWeapon = action?.usage?.weapon?.damage?.base ?? action?.usage?.weapon?.system?.damage?.base;
   const direct = action?.damage?.base;
   const base = Number.isFinite(fromWeapon) ? fromWeapon : (Number.isFinite(direct) ? direct : null);
   if ( base === null ) return null;

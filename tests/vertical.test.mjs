@@ -7,7 +7,7 @@ import {makeActor, makeToken, makeEnemyEntry, makeCombat, resetWorld, canvasStat
 import {standardActions, makeSnapshot} from "./helpers/world.mjs";
 
 import {decide} from "../scripts/decision.js";
-import {levelTransitions, nearestLevelTransition, nearLevelTransition} from "../scripts/compat.js";
+import {levelTransitions, nearestLevelTransition, nearLevelTransition, resolveReachableElevation} from "../scripts/compat.js";
 import {pickTarget} from "../scripts/targeting.js";
 
 const BRUTE_PROFILE = {prefersRanged: false, standoffPct: 0, finishWeight: 40, distanceWeight: 3, flankWeight: 12, defendBias: 0.3};
@@ -234,5 +234,57 @@ describe("decision: line of sight", () => {
     const outdoors = sameLevelEnemy("Outdoors", 25);
     const best = pickTarget([indoors, outdoors], BRUTE_PROFILE, {actorId: "act0001"});
     assert.equal(best.actor.name, "Outdoors");
+  });
+});
+
+describe("compat: cliff and surface elevation gating", () => {
+  beforeEach(() => resetWorld());
+
+  test("a grounded creature on flat ground far from a cliff does not float up to cliff elevation", () => {
+    const actor = makeActor({name: "Walker"});
+    const tokenDoc = {
+      actor,
+      x: 0,
+      y: 0,
+      elevation: 0,
+      width: 1,
+      height: 1,
+      _findSupportingSurface: () => ({elevation: 0}),
+      _findClimbableSurface: () => null
+    };
+    const res = resolveReachableElevation(tokenDoc, 100, 0, 20);
+    assert.equal(res, null);
+  });
+
+  test("a grounded creature adjacent to a climbable cliff surface climbs it", () => {
+    const actor = makeActor({name: "Climber"});
+    const tokenDoc = {
+      actor,
+      x: 80,
+      y: 0,
+      elevation: 0,
+      width: 1,
+      height: 1,
+      _findSupportingSurface: () => ({elevation: 0}),
+      _findClimbableSurface: (pos) => (pos.x >= 80 ? {elevation: 20} : null)
+    };
+    const res = resolveReachableElevation(tokenDoc, 80, 0, 20);
+    assert.deepEqual(res, {elevation: 20, action: "climb"});
+  });
+
+  test("a flying creature can change elevation in open air without surfaces", () => {
+    const actor = makeActor({name: "Drake", conditions: ["flying"]});
+    const tokenDoc = {
+      actor,
+      x: 0,
+      y: 0,
+      elevation: 30,
+      width: 1,
+      height: 1,
+      _findSupportingSurface: () => ({elevation: 0}),
+      _findClimbableSurface: () => null
+    };
+    const res = resolveReachableElevation(tokenDoc, 100, 0, 0);
+    assert.deepEqual(res, {elevation: 0, action: "fly"});
   });
 });

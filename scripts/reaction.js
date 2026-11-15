@@ -26,8 +26,7 @@ let _reactionChain = Promise.resolve();
 
 export function registerReactionHooks() {
   Hooks.on("updateToken", (doc, change) => {
-    const chain = _onTokenMoved(doc, change);
-    _reactionChain = _reactionChain.then(() => chain).catch(() => {});
+    _reactionChain = _reactionChain.then(() => _onTokenMoved(doc, change)).catch(() => {});
   });
   // Seed missing baselines at every turn boundary — covers joining a combat that is
   // already running (combatStart does not re-fire for clients that reload mid-combat)

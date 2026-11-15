@@ -32,7 +32,7 @@ export function focusName(combat) {
 export async function setFocus(combat, tokenId) {
   if ( !combat || !tokenId ) return;
   await combat.setFlag("melting-pot", FLAG, tokenId);
-  const name = combat.combatants.get(tokenId)?.name ?? canvas.tokens.get(tokenId)?.name ?? tokenId;
+  const name = combat.combatants.find(c => c.tokenId === tokenId)?.name ?? canvas.tokens.get(tokenId)?.name ?? tokenId;
   debug("focus: GM designated", name);
 }
 

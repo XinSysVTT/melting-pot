@@ -65,6 +65,135 @@ export async function removeStatus(actor, status) {
   }
 }
 
+/* -------------------------------------------- */
+/*  Vertical movement capability (M9+)         */
+/* -------------------------------------------- */
+
+/**
+ * Can the actor fly? True when the actor already has the "flying" status effect
+ * (already airborne) or a "FLYING" special-status effect. Crucible does not yet
+ * have per-actor movement-mode data (it is a system TODO), so the flying status
+ * is the only reliable signal that a creature is intended to be airborne.
+ */
+export function canFly(actor) {
+  if ( hasStatus(actor, "flying") ) return true;
+  try {
+    const flyStatus = CONFIG?.specialStatusEffects?.FLYING;
+    if ( flyStatus && hasStatus(actor, flyStatus) ) return true;
+  } catch { /* CONFIG unavailable (unit tests) */ }
+  return false;
+}
+
+/**
+ * Can the actor climb? Crucible allows any creature to use the "climb" movement
+ * action (costMultiplier 2, speedMultiplier 0.25). The system will check for a
+ * climbable surface and apply "falling" if none exists. We allow climbing but
+ * respect the budget cost: the effective vertical reach per stride is 0.25× the
+ * creature's stride in feet.
+ */
+export function climbReachFeet(actor) {
+  const stride = actor?.system?.movement?.stride;
+  return Number.isFinite(stride) ? stride * 0.25 : 1.25; // 5ft stride × 0.25 = 1.25 ft
+}
+
+/**
+ * Resolve the best movement action for a requested elevation change.
+ * Returns the action string ("fly", "climb", or null when the creature
+ * cannot reach the target elevation by any vertical movement mode).
+ *
+ * Rules (verified against Crucible 0.10.2 MOVEMENT_ACTIONS):
+ *  - Already-flying creatures use "fly" for both ascent and descent.
+ *  - Grounded creatures ascending use "climb" (climbable surface required;
+ *    the system will apply "falling" if none exists — that is the correct
+ *    system-enforced consequence, not something we override).
+ *  - Grounded creatures descending: small drops (≤ meleeVerticalLimit ft)
+ *    are safe and use "climb" (climbing down). Larger drops without flight
+ *    would trigger "falling" — we do NOT attempt them.
+ */
+export function verticalAction(actor, elevationDelta) {
+  if ( elevationDelta === 0 ) return null;
+  // Already flying — full freedom of vertical movement
+  if ( canFly(actor) ) return "fly";
+  // Ascending: climb (the system enforces climbable-surface checks)
+  if ( elevationDelta > 0 ) return "climb";
+  // Descending while grounded: small drops are safe climbs-down
+  if ( Math.abs(elevationDelta) <= (TUNING.vertical.meleeVerticalLimit ?? 4) ) return "climb";
+  // Large descent without flight — do NOT attempt; falling would result
+  return null;
+}
+
+/**
+ * Determine whether `tokenDocument` can legitimately reach `desiredElevation`
+ * at the given top-left destination `(topLeftX, topLeftY)`.
+ *
+ * When Crucible's surface API (`_findSupportingSurface` / `_findClimbableSurface`)
+ * is present on `tokenDocument`, grounded creatures may ONLY change elevation if:
+ *  - there is a supporting surface at `desiredElevation` at the destination (via a
+ *    small step or adjacent climbable surface), OR
+ *  - the destination is adjacent to a climbable surface (`_findClimbableSurface`).
+ * Otherwise returns `null` so the token walks horizontally at its current height
+ * instead of floating up in mid-air while approaching a cliff.
+ */
+export function resolveReachableElevation(tokenDocument, topLeftX, topLeftY, desiredElevation, fallbackAction = null) {
+  if ( !tokenDocument || !Number.isFinite(desiredElevation) ) return null;
+  const currentElev = Number(tokenDocument.elevation ?? 0);
+  const delta = desiredElevation - currentElev;
+  if ( Math.abs(delta) <= 0.5 ) {
+    return fallbackAction ? { elevation: desiredElevation, action: fallbackAction } : null;
+  }
+
+  const actor = tokenDocument.actor;
+  if ( canFly(actor) ) return { elevation: desiredElevation, action: "fly" };
+
+  if ( typeof tokenDocument._findSupportingSurface === "function" ) {
+    const destPos = {
+      x: topLeftX ?? tokenDocument.x ?? 0,
+      y: topLeftY ?? tokenDocument.y ?? 0,
+      elevation: desiredElevation,
+      level: tokenDocument.level,
+      width: tokenDocument.width ?? 1,
+      height: tokenDocument.height ?? 1
+    };
+    const originPos = {
+      x: tokenDocument.x ?? destPos.x,
+      y: tokenDocument.y ?? destPos.y,
+      elevation: Math.max(currentElev, desiredElevation),
+      level: tokenDocument.level,
+      width: tokenDocument.width ?? 1,
+      height: tokenDocument.height ?? 1
+    };
+    const support = tokenDocument._findSupportingSurface(destPos);
+    const hasFloorAtDest = support && (Math.abs(support.elevation - desiredElevation) <= 0.5);
+    const canClimbAtOrigin = (typeof tokenDocument._findClimbableSurface === "function")
+      && !!tokenDocument._findClimbableSurface(originPos);
+    const canClimbAtDest = (typeof tokenDocument._findClimbableSurface === "function")
+      && !!tokenDocument._findClimbableSurface(destPos);
+    const smallStep = Math.abs(delta) <= (TUNING.vertical.meleeVerticalLimit ?? 4);
+
+    if ( delta > 0 ) {
+      if ( hasFloorAtDest && (smallStep || canClimbAtOrigin || canClimbAtDest) ) {
+        return { elevation: desiredElevation, action: smallStep ? "walk" : "climb" };
+      }
+      if ( canClimbAtDest ) {
+        return { elevation: desiredElevation, action: "climb" };
+      }
+      return null;
+    }
+    if ( hasFloorAtDest && (smallStep || canClimbAtOrigin || canClimbAtDest) ) {
+      return { elevation: desiredElevation, action: smallStep ? "walk" : "climb" };
+    }
+    if ( canClimbAtDest && canClimbAtOrigin ) {
+      return { elevation: desiredElevation, action: "climb" };
+    }
+    return null;
+  }
+
+  const action = ((fallbackAction && (fallbackAction !== "walk")) ? fallbackAction : null)
+    ?? (actor ? verticalAction(actor, delta) : null)
+    ?? fallbackAction;
+  return action ? { elevation: desiredElevation, action } : null;
+}
+
 /**
  * Fraction of physical health remaining, in [0, 1].
  * Reserve-resource actors (Important adversaries, heroes) use wounds as their real health pool.
@@ -72,6 +201,9 @@ export async function removeStatus(actor, status) {
 export function healthFraction(actor) {
   const res = actor?.resources ?? actor?.system?.resources;
   if ( !res ) return 1;
+  // Reserve-pool actors (heroes, Important adversaries) measure real health via wounds
+  if ( actor?.system?.usesReserveResources === true && res.wounds?.max > 0 )
+    return 1 - (res.wounds.value / res.wounds.max);
   if ( res.health?.max > 0 ) return res.health.value / res.health.max;
   if ( res.wounds?.max > 0 ) return 1 - (res.wounds.value / res.wounds.max);
   return 1;
@@ -92,7 +224,10 @@ export function defenseTotal(actor, type) {
 
 /** The primary Token (placeable or TokenDocument — getActiveTokens depends on core args) for this Actor, or null. */
 export function getToken(actor) {
-  return actor?.getActiveTokens?.(true, true)?.[0] ?? null;
+  return actor?.token
+    ?? actor?.getActiveTokens?.(true, true)?.[0]
+    ?? actor?.getActiveTokens?.(false, true)?.[0]
+    ?? null;
 }
 
 export function getTokenDocument(actor) {
@@ -166,7 +301,14 @@ export function edgeDistanceFeet(centerFt, tokenA, tokenB) {
 
 /** Feet between a pixel point and a token (for pre-move position comparisons). */
 export function distanceFeetFromPoint(token, point) {
-  const center = token?.center ?? token?.object?.center ?? {x: token?.x ?? 0, y: token?.y ?? 0};
+  // token.center exists on placeables; for TokenDocuments, compute center from position + grid size
+  let center = token?.center ?? token?.object?.center;
+  if ( !center && token ) {
+    const size = canvas?.dimensions?.size ?? 100;
+    const w = (token.width ?? 1) * size;
+    const h = (token.height ?? 1) * size;
+    center = {x: (token.x ?? 0) + w / 2, y: (token.y ?? 0) + h / 2};
+  }
   return pointDistanceFeet(center, point);
 }
 
@@ -252,9 +394,14 @@ export function pointInRegionThreats(threats, point) {
 }
 
 /** Point-in-shape for Foundry region shape documents (rectangle, circle,
- *  ellipse, polygon). Unknown shapes fail open — not feared. */
+ *  ellipse, polygon). Unknown shapes fail open — not feared.
+ *  v14 note: `region.shapes` yields BaseShapeData subclass instances whose
+ *  coordinates sit on the shape itself (`shape.x`); the deprecated v13
+ *  `RegionShape` wrapper carried them under `.data`. Both are read here —
+ *  reading only `.data` made AOE threat avoidance never fire on live v14
+ *  scenes while the mocked tests kept passing. */
 export function pointInRegionShape(shape, point) {
-  const d = shape?.data ?? {};
+  const d = shape?.data ?? shape ?? {};
   const {x, y} = point;
   switch ( shape?.type ) {
     case "rectangle":
@@ -352,7 +499,28 @@ export function isAffordable(action, actor) {
 }
 
 export function isAttackAction(action) {
-  return action?.usage?.isAttack === true;
+  return (action?.target?.isAttack === true) || (action?.usage?.isAttack === true);
+}
+
+export function isMeleeAction(action) {
+  return (action?.range?.category === "melee")
+    || (action?.usage?.isMelee === true)
+    || (action?.tags?.has?.("melee") === true);
+}
+
+export function isRangedAction(action) {
+  return (action?.range?.category === "ranged")
+    || (action?.usage?.isRanged === true)
+    || (action?.tags?.has?.("ranged") === true);
+}
+
+/** Range in feet declared on an equipped weapon item (Crucible 0.11+ stores a number
+ *  at `system.range`; 0.10.x and test mocks store `{maximum}`). */
+export function weaponRangeFeet(weapon) {
+  const sysRange = weapon?.system?.range;
+  if ( Number.isFinite(sysRange?.maximum) ) return sysRange.maximum;
+  if ( Number.isFinite(sysRange) && (sysRange > 0) ) return sysRange;
+  return null;
 }
 
 /**
@@ -362,10 +530,15 @@ export function isAttackAction(action) {
 export function attackRangeFeet(action, actor) {
   const range = action?.range;
   if ( Number.isFinite(range?.maximum) ) return range.maximum;
+  if ( Number.isFinite(action?.usage?.weaponRange) && (action.usage.weaponRange > 0) ) {
+    return action.usage.weaponRange;
+  }
   // Weapon-configured actions (strike) may resolve range through usage; consult equipped weapons as fallback
-  if ( action?.usage?.isRanged ) {
+  if ( isRangedAction(action) ) {
+    const usageWeaponRange = weaponRangeFeet(action?.usage?.weapon);
+    if ( Number.isFinite(usageWeaponRange) ) return usageWeaponRange;
     for ( const w of equippedWeapons(actor) ) {
-      const max = w?.system?.range?.maximum;
+      const max = weaponRangeFeet(w);
       if ( Number.isFinite(max) ) return max;
     }
   }
@@ -451,7 +624,20 @@ export async function useAction(actor, actionId, {tokenDocument = null, forcedTa
     if ( actionId.startsWith("spell.") ) {
       return await action.use({dialog: false, token: tokenDocument});
     }
-    return await actor.useAction(actionId, {dialog: false, token: tokenDocument});
+    if ( typeof actor?.useAction === "function" ) {
+      // CrucibleActor#useAction reads `this.token || null` and overwrites options.token
+      // when called on a synthetic/unlinked actor whose `.token` getter is null;
+      // prefer direct `action.use` when `actor.useAction` is the system prototype method
+      // and `actor.token` is missing, while preserving spy/mock `actor.useAction` in tests.
+      if ( (typeof action.use === "function") && !actor.token && tokenDocument ) {
+        return await action.use({dialog: false, token: tokenDocument});
+      }
+      return await actor.useAction(actionId, {dialog: false, token: tokenDocument});
+    }
+    if ( typeof action.use === "function" ) {
+      return await action.use({dialog: false, token: tokenDocument});
+    }
+    return null;
   } finally {
     if ( action.usage ) action.usage.forcedTargets = previous;
   }
@@ -488,8 +674,66 @@ export function spellKind(action) {
   const targetCfg = globalThis.SYSTEM?.ACTION?.TARGET_TYPES?.[action.target?.type];
   if ( targetCfg?.region ) return "region";
   if ( action.target?.type === "self" ) return "buff";
-  if ( usage.isAttack ) return "attack";
+  if ( isAttackAction(action) ) return "attack";
   return "other";
+}
+
+/**
+ * Does the actor carry an active concealment effect or status ("invisible",
+ * "sneak", or "hide")? Moving breaks "hide" unless the actor's move action has
+ * the "subtle" tag (e.g. Chameleon talent). A token with `tokenDocument.hidden`
+ * that lacks active concealment (such as an ambusher or False Appearance creature)
+ * reveals itself as soon as it moves or acts in combat.
+ */
+export function isConcealed(actor, {moving = false} = {}) {
+  if ( !actor ) return false;
+  if ( hasStatus(actor, "invisible") ) return true;
+  if ( hasStatus(actor, "sneak") ) return true;
+  const subtleMove = actor?.actions?.move?.tags?.has?.("subtle") === true;
+  if ( (!moving || subtleMove) && hasStatus(actor, "hide") ) return true;
+  for ( const effect of actor?.effects ?? [] ) {
+    const id = String(effect?.id ?? effect?._id ?? "").toLowerCase();
+    const name = String(effect?.name ?? "").toLowerCase();
+    if ( id.startsWith("sneak") || (name === "sneak") ) return true;
+    if ( (!moving || subtleMove) && (id.startsWith("hide") || (name === "hide")) ) return true;
+  }
+  return false;
+}
+
+/**
+ * Clear Foundry's token-level `hidden` flag (and any associated combatant's
+ * `hidden` flag) when a hidden combatant reveals itself (e.g. by moving out of
+ * False Appearance / ambush or attacking) or is uncovered by a Search action.
+ */
+export async function revealToken(tokenDocument, combatant = null) {
+  let revealed = false;
+  if ( tokenDocument && (tokenDocument.hidden === true) ) {
+    try {
+      if ( typeof tokenDocument.update === "function" ) {
+        await tokenDocument.update({hidden: false});
+      }
+      tokenDocument.hidden = false;
+      revealed = true;
+    } catch (err) {
+      console.warn(`[melting-pot] could not reveal token "${tokenDocument.name}":`, err);
+    }
+  }
+  const entry = combatant
+    ?? tokenDocument?.combatant
+    ?? game?.combat?.combatants?.find?.(c => (c?.tokenId === tokenDocument?.id) || (c?.token === tokenDocument))
+    ?? null;
+  if ( entry && (entry.hidden === true) ) {
+    try {
+      if ( typeof entry.update === "function" ) {
+        await entry.update({hidden: false});
+      }
+      entry.hidden = false;
+      revealed = true;
+    } catch (err) {
+      console.warn(`[melting-pot] could not reveal combatant "${entry.name}":`, err);
+    }
+  }
+  return revealed;
 }
 
 /** Is this action's delivery an AOE region (cone, fan, pulse, aura, blast, ray…)? */
@@ -532,6 +776,49 @@ export function gridBounds() {
 }
 
 /**
+ * Race a v14 movement workflow against the watchdog: a move that never resolves
+ * (region checkpoint pending) is stopped and reported as blocked, so the caller
+ * zeroes its budget and ends its turn instead of hanging to the turn timeout.
+ * Shared by moveTokenTo and changeLevel — any `move()` await must go through
+ * this or it can wedge the whole turn (live: level changes issued inside
+ * changeLevel regions hung exactly like ordinary moves).
+ * @returns {Promise<boolean>} true only when the workflow completed
+ */
+async function moveWithWatchdog(tokenDocument, waypoint, {animate = undefined, constrainOptions = null} = {}) {
+  try {
+    // A previously interrupted move can leave this token's movement workflow
+    // pending forever; issuing a new move also stops the old one, but make it
+    // explicit so a wedged workflow can never hold the next hop hostage.
+    tokenDocument.stopMovement?.();
+    const watchdogMs = TUNING.movement.moveWatchdogMs;
+    let watchdog;
+    const gate = new Promise(resolve => { watchdog = setTimeout(() => resolve("watchdog"), watchdogMs); });
+    const options = { animate, ...(constrainOptions ? {constrainOptions} : {}) };
+    const moving = tokenDocument.move(waypoint, options);
+    // The watchdog may win the race while the workflow is still pending; a later
+    // REJECTION of that losing promise must not surface as an unhandled error.
+    moving.catch?.(() => {});
+    const result = await Promise.race([moving, gate]);
+    clearTimeout(watchdog);
+    if ( result === "watchdog" ) {
+      // The move() promise stays pending — stop the wedged workflow so the
+      // token does not keep walking underneath the following turns.
+      tokenDocument.stopMovement?.();
+      console.warn(`[melting-pot] move workflow for "${tokenDocument.name}" did not resolve within ${watchdogMs}ms — treating as blocked`);
+      return false;
+    }
+    // v14 TokenDocument#move resolves to a boolean (canvas/placeables/token.mjs)
+    // — success is exactly `true`; false/undefined/objects all mean blocked.
+    // (A former `typeof result === "object" && result.completed !== false` arm
+    // could never fire and would misclassify future object results.)
+    return result === true;
+  } catch (err) {
+    console.warn(`[melting-pot] movement workflow for "${tokenDocument.name}" failed — treating as blocked:`, err);
+    return false;
+  }
+}
+
+/**
  * Move a token so its CENTER lands on the given pixel point, using the v14
  * pathfinding move workflow and falling back to a direct document update.
  * TokenDocument#move resolves to a boolean (true = arrived, false = blocked).
@@ -550,40 +837,14 @@ export async function moveTokenTo(tokenDocument, x, y, {elevation = null, action
   const topLeft = { x: x - (w * size) / 2, y: y - (h * size) / 2 };
   const waypoint = { x: topLeft.x, y: topLeft.y };
   if ( (elevation !== null) && Number.isFinite(elevation) ) {
-    waypoint.elevation = elevation;
-    waypoint.action = action;
+    const reachable = resolveReachableElevation(tokenDocument, topLeft.x, topLeft.y, elevation, action);
+    if ( reachable ) {
+      waypoint.elevation = reachable.elevation;
+      waypoint.action = reachable.action;
+    }
   }
   if ( typeof tokenDocument.move === "function" ) {
-    try {
-      // A previously interrupted move can leave this token's movement workflow
-      // pending forever (v14 pauses resolution at region checkpoints); issuing a
-      // new move also stops the old one, but make it explicit so a wedged
-      // workflow can never hold the next hop hostage.
-      tokenDocument.stopMovement?.();
-      // Race the workflow against a watchdog: a move that never resolves (region
-      // checkpoint pending) is treated as blocked so the caller zeroes the
-      // movement budget and ends its turn instead of hanging to the timeout.
-      const MOVE_WATCHDOG_MS = TUNING.movement.moveWatchdogMs;
-      let watchdog;
-      const gate = new Promise(resolve => { watchdog = setTimeout(() => resolve("watchdog"), MOVE_WATCHDOG_MS); });
-      const result = await Promise.race([tokenDocument.move(waypoint), gate]);
-      clearTimeout(watchdog);
-      if ( result === "watchdog" ) {
-        // The move() promise stays pending — stop the wedged workflow so the
-        // token does not keep walking underneath the following turns.
-        tokenDocument.stopMovement?.();
-        console.warn(`[melting-pot] move workflow for "${tokenDocument.name}" did not resolve within ${MOVE_WATCHDOG_MS}ms — treating as blocked`);
-        return false;
-      }
-      // v14 TokenDocument#move resolves to a boolean (canvas/placeables/token.mjs)
-      // — success is exactly `true`; false/undefined/objects all mean blocked.
-      // (A former `typeof result === "object" && result.completed !== false` arm
-      // could never fire and would misclassify future object results.)
-      return result === true;
-    } catch (err) {
-      console.warn("[melting-pot] TokenDocument#move failed — not teleporting as a fail-safe:", err);
-      return false;
-    }
+    return moveWithWatchdog(tokenDocument, waypoint);
   }
   // Legacy path only: no move() API available
   await tokenDocument.update(waypoint);
@@ -675,13 +936,16 @@ export function sightBlocked(tokenA, tokenB) {
  * Change a token's elevation in place (no planar movement) — the vertical-only
  * waypoint of the movement workflow. Used when a horizontal approach is blocked
  * but the creature can still climb or descend toward its target's height.
- * The workflow clamps to what the creature's stride and the terrain allow.
+ * Gates on vertical movement capability: flying creatures fly, grounded
+ * creatures climb (the system enforces surface checks), and creatures that
+ * cannot reach the elevation are left where they are.
  */
 export async function changeTokenElevation(tokenDocument, elevation) {
   if ( !tokenDocument || !Number.isFinite(elevation) ) return false;
-  const action = (elevation < (tokenDocument.elevation ?? 0)) ? "fly" : "climb";
+  const reachable = resolveReachableElevation(tokenDocument, tokenDocument.x ?? 0, tokenDocument.y ?? 0, elevation);
+  if ( !reachable ) return false; // creature cannot reach this elevation from here
   try {
-    await tokenDocument.move({ elevation, action }, { animate: false });
+    await tokenDocument.move({ elevation: reachable.elevation, action: reachable.action }, { animate: false });
     return true;
   } catch (err) {
     return false;
@@ -696,18 +960,13 @@ export async function changeTokenElevation(tokenDocument, elevation) {
 export async function changeLevel(tokenDocument, destinationLevelId) {
   const level = canvas?.scene?.levels?.get?.(destinationLevelId);
   if ( !level || !tokenDocument ) return false;
-  try {
-    // v14 move() resolves false when the move is refused (blocked, collision) —
-    // reporting true unconditionally made the engine count the action on the OLD
-    // level while the token never left it.
-    const moved = await tokenDocument.move(
-      { elevation: level.elevation.base, level: destinationLevelId, action: "walk" },
-      { animate: false, constrainOptions: { ignoreWalls: true } });
-    return moved === true;
-  } catch (err) {
-    console.warn(`[melting-pot] could not change level to ${destinationLevelId}:`, err);
-    return false;
-  }
+  if ( typeof tokenDocument.move !== "function" ) return false;
+  // Watchdog-raced like every other move: a level change issued inside a
+  // changeLevel region can wedge at the same region checkpoints, and a wedged
+  // level transition used to hang the turn until the timeout.
+  return moveWithWatchdog(tokenDocument,
+    { elevation: level.elevation.base, level: destinationLevelId, action: "walk" },
+    { animate: false, constrainOptions: { ignoreWalls: true } });
 }
 
 /**

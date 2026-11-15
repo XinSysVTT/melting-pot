@@ -22,8 +22,8 @@ import {tokenCenter, pointToCell} from "./utils.js";
  * @param {CrucibleActor} actor
  * @returns {object|null} null when the actor has no token on the scene
  */
-export function snapshot(actor) {
-  const token = compat.getToken(actor);
+export function snapshot(actor, tokenOverride = null) {
+  const token = tokenOverride ?? compat.getToken(actor);
   const tokenDocument = token?.document ?? token ?? null; // placeable or TokenDocument — normalize
   if ( !tokenDocument ) return null;
 
@@ -69,7 +69,8 @@ export function snapshot(actor) {
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
     const other = doc.actor;
-    if ( !other || (other === actor) ) continue;
+    if ( !other || (doc === tokenDocument) || (doc.id && tokenDocument.id && (doc.id === tokenDocument.id)) ) continue;
+    if ( (other === actor) && ((actor._tokens?.length ?? 0) <= 1) ) continue;
     if ( other.type === "group" ) continue; // group aggregates are not individual combatants
     if ( doc.hidden === true ) {
       // Undetected presence — remembered, not perceived. Corpses are not worth hunting.

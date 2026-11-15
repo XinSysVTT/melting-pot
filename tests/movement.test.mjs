@@ -42,6 +42,33 @@ describe("movement: engagement cells", () => {
       assert.ok(cheb > 1);
     }
   });
+
+  test("odd-width 3x3 tokens (e.g. Medium creatures on microgrid) engage at 3 cells center-to-center (0 ft edge-to-edge)", () => {
+    resetWorld();
+    const ooze = makeActor({name: "Ooze", hp: [40, 40]});
+    const oozeToken = makeToken(ooze, {x: 1000, y: 1000, size: 3});
+    const hero = makeActor({name: "Hero", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 1200, y: 1000, size: 3});
+    const cell = engageCell({col: 50, row: 50}, {col: 60, row: 50}, oozeToken, heroToken);
+    assert.ok(cell);
+    // Hero is at col 60, row 50 (3x3 footprint); ooze (3x3) should stop at col 57, row 50 (3 cells center-to-center)
+    assert.deepEqual(cell, {col: 57, row: 50});
+  });
+
+  test("3x3 tokens approaching diagonally never pick an engagement cell that partially overlaps the target", () => {
+    resetWorld();
+    const ooze = makeActor({name: "Ooze", hp: [40, 40]});
+    const oozeToken = makeToken(ooze, {x: 1100, y: 900, size: 3}); // col 55, row 45
+    const hero = makeActor({name: "Hero", hp: [70, 70]});
+    const heroToken = makeToken(hero, {x: 1200, y: 1000, size: 3}); // col 60, row 50
+    const cell = engageCell({col: 55, row: 45}, {col: 60, row: 50}, oozeToken, heroToken);
+    assert.ok(cell);
+    // Chebyshev distance between two 3x3 centers must be >= 3 (dx=2, dy=2 would overlap by 1x1 cell)
+    const cheb = Math.max(Math.abs(cell.col - 60), Math.abs(cell.row - 50));
+    assert.equal(cheb, 3, `expected edge-contact cheb=3, got cell ${JSON.stringify(cell)} (cheb=${cheb})`);
+    // Once at that cell, engageCell returns null rather than stepping into the target's body
+    assert.equal(engageCell(cell, {col: 60, row: 50}, oozeToken, heroToken), null);
+  });
 });
 
 describe("movement: standoff cells (artillery)", () => {
@@ -369,5 +396,39 @@ describe("movement: stride budget accounting", () => {
     };
     const result = await moveTowards({self: selfDoc, selfToken: null}, plan, 0);
     assert.equal(result.moved, 0); // no budget, no shuffle
+  });
+
+  test("moveTowards routes around a blocking token instead of walking straight through it", async () => {
+    const ooze = makeActor({name: "Ooze 2", hp: [40, 40]});
+    const selfDoc = makeToken(ooze, {x: 1010, y: 1010, size: 3}); // cell (50, 50)
+    selfDoc.move = async (waypoint) => {
+      // mock.mjs makeToken uses x/y as center; moveTokenTo passes top-left, so convert back to center
+      const half = (selfDoc.width * canvasState.size) / 2;
+      selfDoc.x = waypoint.x + half;
+      selfDoc.y = waypoint.y + half;
+      return true;
+    };
+    const ally = makeActor({name: "Ooze 1", hp: [40, 40]});
+    const allyDoc = makeToken(ally, {x: 1070, y: 1010, size: 3}); // cell (53, 50) — directly in front of Ooze 2!
+    const hero = makeActor({name: "Hero", hp: [70, 70], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const heroDoc = makeToken(hero, {x: 1190, y: 1010, size: 3}); // cell (59, 50)
+
+    const plan = {
+      type: "move",
+      target: {actor: hero, tokenDocument: heroDoc},
+      profile: {prefersRanged: false, standoffPct: 0},
+      reason: "attack",
+      desiredRange: 0
+    };
+
+    const result = await moveTowards({self: selfDoc, selfToken: null}, plan, 30);
+    assert.equal(result.reason, "moved");
+    assert.ok(result.moved > 0);
+    // At the end of the hop, Ooze 2 must NOT overlap Ooze 1 (center Chebyshev >= 3 cells = 60px)
+    const dxCells = Math.abs(selfDoc.x - allyDoc.x) / canvasState.size;
+    const dyCells = Math.abs(selfDoc.y - allyDoc.y) / canvasState.size;
+    assert.ok(Math.max(dxCells, dyCells) >= 2.51, `Ooze 2 overlapped Ooze 1: dx=${dxCells}, dy=${dyCells}`);
+    // And must have stepped laterally (row != 50) to route around Ooze 1 instead of plowing straight east
+    assert.notEqual(selfDoc.y, 1010, "expected lateral step to route around the blocking token");
   });
 });

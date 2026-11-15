@@ -6,6 +6,7 @@ import {makeActor, makeToken, makeCombat, makeCombatant, makeEnemyEntry, resetWo
 import {standardActions, makeSnapshot} from "./helpers/world.mjs";
 
 import {decide} from "../scripts/decision.js";
+import * as compat from "../scripts/compat.js";
 import {getMemory, noteSightings, lastKnownOf, forgetTarget} from "../scripts/memory.js";
 import {snapshot} from "../scripts/perception.js";
 import {TUNING} from "../scripts/tuning.js";
@@ -317,5 +318,79 @@ describe("decision: hidden-target pursuit", () => {
     const memory = memoryFor();
     const plan = decide(actor, hiddenSnap(actor, [sneak]), ctxFor(actor, memory));
     assert.equal(plan.type, "filler");
+  });
+
+  test("microgrid 4x4 tokens search at footprint contact (4 cells center-to-center)", () => {
+    resetWorld();
+    const actor = hunter();
+    const selfDoc = makeToken(actor, {x: 1000, y: 1000, size: 4});
+    const foe = makeActor({name: "Sneak", hp: [50, 50], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const doc = makeToken(foe, {x: 1080, y: 1000, size: 4, hidden: true});
+    const sneak = {actor: foe, tokenDocument: doc, disposition: TOKEN_DISPOSITIONS.HOSTILE};
+    const memory = memoryFor();
+    // 4 cells apart center-to-center is edge-to-edge contact for two 4x4 tokens
+    memory.lastKnown.set(foe.id, {cell: {col: 4, row: 0}, levelId: null, elevation: 0, round: 1, witness: actor.id});
+    const snap = {...hiddenSnap(actor, [sneak]), self: selfDoc};
+    const plan = decide(actor, snap, ctxFor(actor, memory));
+    assert.equal(plan.type, "attack");
+    assert.equal(plan.actionId, "search");
+  });
+
+  test("Crucible 0.11+ action schema (target.isAttack + range.category): hidden token attacks when in reach", async () => {
+    resetWorld();
+    const ambusher = makeActor({name: "Luminous Copper Ooze", hp: [40, 40], ap: [6, 6]});
+    // Crucible 0.11.3 sets target.isAttack and range.category instead of usage.isAttack / usage.isMelee
+    ambusher.actions = {
+      strike: {
+        id: "strike",
+        name: "Strike",
+        target: {type: "single", isAttack: true},
+        range: {category: "melee", maximum: 1},
+        usage: {weapon: {system: {damage: {base: 8}}}},
+        cost: {action: 2, focus: 0, heroism: 0}
+      },
+      defend: {
+        id: "defend",
+        name: "Defend",
+        target: {type: "self", isAttack: false},
+        range: {category: "none"},
+        usage: {},
+        cost: {action: 2, focus: 0, heroism: 0}
+      }
+    };
+    const ambusherDoc = makeToken(ambusher, {x: 1000, y: 1000, hidden: true});
+    const hero = makeActor({name: "Hero", hp: [60, 60], disposition: TOKEN_DISPOSITIONS.FRIENDLY});
+    const heroDoc = makeToken(hero, {x: 1020, y: 1000});
+    const snap = makeSnapshot(ambusher, [makeEnemyEntry(hero, {distance: 1, tokenDocument: heroDoc})]);
+    snap.self = ambusherDoc;
+
+    const plan = decide(ambusher, snap, ctxFor(ambusher, memoryFor()));
+    assert.equal(plan.type, "attack");
+    assert.equal(plan.actionId, "strike");
+    assert.equal(plan.target.actor.name, "Hero");
+
+    // Revealing the ambusher clears tokenDocument.hidden so enemies can perceive it
+    const combatant = {id: "cmb1", name: ambusher.name, tokenId: ambusherDoc.id, token: ambusherDoc, hidden: true, update(data) { Object.assign(this, data); return Promise.resolve(this); }};
+    const revealed = await compat.revealToken(ambusherDoc, combatant);
+    assert.equal(revealed, true);
+    assert.equal(ambusherDoc.hidden, false);
+    assert.equal(combatant.hidden, false);
+  });
+
+  test("compat.isConcealed distinguishes False Appearance (hidden flag only) from invisible/sneak/hide", () => {
+    resetWorld();
+    const ooze = makeActor({name: "Luminous Iron Ooze"});
+    assert.equal(compat.isConcealed(ooze, {moving: true}), false);
+    assert.equal(compat.isConcealed(ooze, {moving: false}), false);
+
+    const invisible = makeActor({name: "Stalker", conditions: ["invisible"]});
+    assert.equal(compat.isConcealed(invisible, {moving: true}), true);
+    assert.equal(compat.isConcealed(invisible, {moving: false}), true);
+
+    const hider = makeActor({name: "Rogue", conditions: ["hide"]});
+    assert.equal(compat.isConcealed(hider, {moving: false}), true);
+    assert.equal(compat.isConcealed(hider, {moving: true}), false, "normal movement breaks hide");
+    hider.actions = {move: {tags: new Set(["subtle"])}};
+    assert.equal(compat.isConcealed(hider, {moving: true}), true, "Chameleon (subtle move) preserves hide");
   });
 });

@@ -48,7 +48,8 @@ export function summary(n = 10) {
     ` → ${r.target ?? "—"} | ${r.actions} action(s), ${r.feet} ft` +
     `${r.verticalFt ? ` (+${r.verticalFt} ft vertical)` : ""}` +
     `${r.errors ? " | ⚠ " + r.errors : ""}${r.timedOut ? " | ⏱ TIMED OUT" : ""}`);
-  console.log(`%c[melting-pot] AI trace — last ${slice.length} turn(s)`, "color: #b5651d; font-weight: bold;\n" + lines.join("\n"));
+  console.log(`%c[melting-pot] AI trace — last ${slice.length} turn(s)`, "color: #b5651d; font-weight: bold;");
+  console.log(lines.join("\n"));
   return lines;
 }
 

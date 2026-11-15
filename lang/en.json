@@ -18,6 +18,17 @@
       "skirmisher": "Skirmisher — strike and reposition",
       "artillery": "Artillery — keep at range",
       "guardian": "Guardian — protect and defend"
+    },
+    "LETHAL_GUARD": {
+      "both": "All targets — hold killing blows on everyone",
+      "friendlies": "Friendlies only — hold only on friendly/neutral targets",
+      "hostiles": "Hostiles only — hold only on hostile targets",
+      "off": "Off — auto-confirm all killing blows"
+    },
+    "COMBAT_END": {
+      "notify": "Notify & pause — pause game and alert GM when one side is defeated",
+      "end": "Auto-end combat — end the encounter when one side is defeated",
+      "off": "Off — keep running until GM ends combat"
     }
   },
   "PANEL": {
@@ -25,9 +36,18 @@
     "MasterToggle": "Enable automation",
     "MasterToggleHint": "No turns are automated while this is off, regardless of per-actor opt-ins.",
     "LethalGuard": "Lethal blow guard",
-    "LethalGuardHint": "Leave attacks that would drop a combatant to 0 health unconfirmed for the GM to resolve by hand.",
+    "LethalGuardHint": "When an automated attack would drop a combatant to 0 health, hold the blow for the GM to confirm.",
+    "LethalGuardBoth": "All targets",
+    "LethalGuardFriendlies": "Friendlies only",
+    "LethalGuardHostiles": "Hostiles only",
+    "LethalGuardOff": "Off",
     "HiddenPursuit": "Hidden-target pursuit",
     "HiddenPursuitHint": "When nothing is visible to fight, hunt the last-known position of a hidden enemy and search it.",
+    "CombatEnd": "Combat end",
+    "CombatEndHint": "What to do when all combatants on one side are defeated or incapacitated.",
+    "CombatEndNotify": "Notify & pause",
+    "CombatEndAuto": "Auto-end combat",
+    "CombatEndOff": "Off",
     "Undo": "Undo AI block",
     "Morale": "Nerve",
     "Aggression": "Aggro",
@@ -39,6 +59,12 @@
     "NoCombat": "No active encounter. Automation is configured per combatant below once combat starts; token opt-ins made here apply to the actor everywhere.",
     "SceneTokensHeader": "Tokens on the active scene",
     "Automate": "Automate",
+    "AutomateAll": "Automate All",
+    "AutomateAllHint": "Opt in every combatant/token listed below and enable master automation.",
+    "AutomateHostiles": "Hostiles Only",
+    "AutomateHostilesHint": "Opt in all hostile combatants/tokens, opt out non-hostiles, and enable master automation.",
+    "DisableAll": "Disable All",
+    "DisableAllHint": "Opt out every combatant/token listed below.",
     "Profile": "Profile",
     "ProfileHint": "Brute closes and crushes · Skirmisher finishes and repositions · Artillery keeps at range · Guardian defends",
     "Infer": {
@@ -95,7 +121,10 @@
     "FocusCleared": "AI focus cleared — {name} is down.",
     "FocusClearedManual": "AI focus cleared.",
     "FocusNeedsOne": "Target exactly one token to set the AI focus.",
-    "FocusNeedsCombat": "No active encounter — AI focus needs a running combat."
+    "FocusNeedsCombat": "No active encounter — AI focus needs a running combat.",
+    "CombatEndVictory": "⚔ Combat ended (Round {round}): all hostile combatants are defeated.",
+    "CombatEndDefeat": "☠ Combat ended (Round {round}): all friendly combatants are defeated.",
+    "CombatEndDraw": "⚔ Combat ended (Round {round}): no combatants remain standing."
   },
   "CONTEXT": {
     "Configure": "Melting Pot: Configure Automation"
