@@ -1,100 +1,122 @@
 # Melting Pot
 
-**A combat AI for the [Crucible](https://foundryvtt.com/packages/crucible) game system on Foundry Virtual Tabletop (v14).**
+**Tactical combat AI for the [Crucible](https://foundryvtt.com/packages/crucible) game system on Foundry VTT v14.**
 
-Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melting Pot plays their turns from the GM client: movement, target selection, attacks, spells, Action Points, morale, and manners. The rest of the table plays as normal.
+Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melting Pot runs their turns directly from the GM client: movement, target selection, attacks, spells, Action Points, morale, reactions, and combat-end detection. The rest of the table plays normally.
 
-| | |
-|---|---|
-| **Module** | `melting-pot` v0.18.2 |
-| **Foundry VTT** | 14.366+ (verified on 14.368–14.370) |
-| **Game system** | Crucible 0.10.2+ (verified through 0.11.3) |
-| **License** | [MIT](LICENSE) |
+![Foundry VTT v14](https://img.shields.io/badge/Foundry%20VTT-14.366%2B%20(14.370)-orange?style=flat-square)
+![Crucible](https://img.shields.io/badge/System-Crucible%200.10.2--0.11.3-blue?style=flat-square)
+![Version](https://img.shields.io/badge/Module-v0.18.2-informational?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-264%20passing-brightgreen?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)
 
 ---
 
-## What it does
+## Highlights
 
-**Plays whole turns.** Opted-in combatants position themselves, pick targets, attack, cast spells (heals, buffs, and disciplined AOE that waits for a crowd), manage Action Points, and defend when there is nothing better to do.
+- **Full-turn tactical AI** — Evaluates battlefield snapshots step by step while Action Points remain, re-planning after each action or move.
+- **Auto-inferred archetypes** — Classifies combatants as **Brute**, **Skirmisher**, **Artillery**, or **Guardian** from their equipped weapons and spells (with confidence scores & reasoning), overridable per actor.
+- **Smart pathing & spacing** — Routes around walls, blocking tokens, and persistent AOE/hazard regions via BFS, handles odd- and mixed-width tokens on microgrids, and navigates multi-level scenes, stairs, cliffs, and flight.
+- **Stealth & perception** — Hunts hidden foes using a 3-round last-known-position memory, shares sightings based on passive Awareness, and reveals non-concealed tokens (`token.hidden` & `combatant.hidden`) when they move or act.
+- **GM-first safety** — Configurable **Lethal-blow guard**, **Combat-end tracking**, **Undo AI block**, **Focus fire**, and **Auto-advance** controls keep you in charge at all times.
 
-**Fights like a creature, not a stat block:**
+---
 
-- **Behavior profiles** — Brute, Skirmisher, Artillery, or Guardian, inferred from equipment with a confidence score and its reasons, overridable per actor.
-- **Grudges & persistence** — remembers who hurt it, keeps its target, and spreads the party out instead of dog-piling.
-- **Hunts the unseen** — remembers where a hidden enemy was last seen, walks the memory down, and searches the spot; aware enough combatants act on allies' sightings, and the trail goes cold after a few rounds. Hidden tokens without active concealment (`invisible`, `sneak`, or `subtle` `hide`) reveal both token and combatant state when they move or act.
-- **Stays out of the fire** — paths around persistent spell zones and hazard regions, and won't end a move standing in them while any safe cell exists.
-- **Morale** — nerve erodes under fire, from dead allies, and when outnumbered. Wavering combatants hold the line; routed ones run.
-- **Reactions** — strikes enemies who turn their back; restrained combatants try to break free (superseded 0.18.2: escape is restraint-only, and physical moves bypass the Move action so retreats never provoke anyway).
-- **Line of sight & reach** — no shooting into houses, no swinging at flyers 50 feet up. Reach is measured edge-to-edge, and vertical distance counts.
-- **Elevation & levels** — takes stairs and elevators to reach targets on other scene levels, and flyers descend to fight while hunters climb. Each hop is clamped to what the creature's stride and the terrain actually allow (including cliff/surface checks).
-- **Condition aware** — prone combatants stand before fighting, exposed ones hold their ground, and Crucible's own statuses (stunned, staggered, enraged, …) flow straight through its Action Point math.
+## Quick Start
 
-**Keeps the GM in command:**
+1. Open the **Token Controls** toolbar on the left and click the **Melting Pot** (`🤖`) button *(GM only)*.
+2. Toggle **Enable automation** on.
+3. Opt in combatants individually, or use the bulk buttons (**Automate All** / **Hostiles Only** / **Disable All**).
+4. Start combat — opted-in combatants run automatically on their turns while active player-owned tokens are left untouched.
 
-- 🎯 **Focus fire** — target one token, press the hotkey, and every automated combatant makes it their priority until you say otherwise.
-- **Bulk controls** — one-click **Automate All**, **Hostiles Only**, and **Disable All** buttons in the panel (and on `module.api`).
-- **Lethal-blow guard** — configurable per target disposition (**All targets**, **Friendlies only**, **Hostiles only**, or **Off**): strikes that would drop a guarded target to 0 health are left unconfirmed, whispered about, and pause the game for your call.
-- **Combat-end tracking** — detects when all friendly or all hostile combatants in an encounter are defeated/incapacitated, with **Notify & pause**, **Auto-end combat**, or **Off** modes (and fires the `meltingPotCombatEnd` hook).
-- **Undo AI block** — one key restores every combatant to their pre-automation state.
-- **Cinematics** — speech bubbles, intent announcements, and a post-combat debrief (damage MVP, downs, rounds).
-- **Observability** — a 200-turn trace with JSONL export, plus debug logging.
+Per-combatant settings (**Automate**, **Profile**, **Nerve**, **Aggro**, **Fearless**) are also available on every actor sheet under the **Melting Pot** tab.
 
-## Quick start
+---
 
-1. Click the 🤖 **robot button** on the token controls (GM only).
-2. Flip the master switch on and tick **Automate** on anyone the AI should play (or use **Automate All** / **Hostiles Only**).
-3. Start combat. They act on their own turns — you keep the rest of the table.
+## AI Behavior
 
-Per-actor settings (automation, profile, nerve, fearless, aggression) are also on each actor's sheet under the **Melting Pot** tab.
+| Capability | How it works |
+|---|---|
+| **Targeting & Memory** | Scores targets using distance, edge-to-edge reach, wounded-finishing bonuses, flanking, grudges (who damaged whom), target persistence, and ally spread penalties. |
+| **Support & AOE** | Casts heals on wounded allies/self, raises self-buffs when hurt or engaged, and holds region AOE spells until multiple enemies cluster in range. |
+| **Morale** | Tracks nerve per combatant; taking damage, losing allies, or being outnumbered erodes morale. **Wavering** combatants hold ground; **Routing** combatants flee. |
+| **Verticality & Terrain** | Respects line-of-sight walls, 3D attack reach, scene level transitions (stairs/elevators), flying descent, and cliff/climbable surface checks. |
+| **Conditions & Reactions** | Prone combatants stand up before fighting; exposed combatants hold their position instead of charging blindly; triggers reactive strikes on retreating foes. |
+
+---
+
+## GM Controls & Settings
+
+### Panel Controls
+
+| Control | Options / Behavior |
+|---|---|
+| **Bulk Opt-In** | **Automate All**, **Hostiles Only**, **Disable All** |
+| **Lethal Blow Guard** | **All targets** · **Friendlies only** · **Hostiles only** · **Off** — holds killing blows unconfirmed in chat and pauses for GM review |
+| **Combat End** | **Notify & pause** · **Auto-end combat** · **Off** — detects when all friendly or all hostile combatants in an encounter are defeated/incapacitated |
+| **Hidden-Target Pursuit** | Hunt last-known positions of hidden enemies and use `Search` upon arrival |
+| **AI Focus** | Target one token and click **Focus My Target** so all automated combatants prioritize it until downed or cleared |
+| **Undo AI Block** | Roll back combatant positions and resource pools to before the AI acted |
 
 ### Keybindings
 
-| Action | What it does |
-|---|---|
-| Toggle Automation | Flip the world-wide master switch |
-| Force-Automate Current Turn | Play the current combatant's turn now, opted in or not |
-| AI Focus Target | With one token targeted: all AI prioritize it. With none: clear the focus |
-| Undo AI Block | Roll every combatant back to before the AI acted |
+Configure under **Settings → Keybindings** *(all unbound by default)*:
 
-All four are unbound by default — set them under **Settings → Keybindings**.
+- **Toggle Automation** — Flip the global master switch
+- **Force-Automate Current Turn** — Play the active combatant's turn immediately (even if not opted in)
+- **AI Focus Target** — Focus the currently targeted token, or clear focus when nothing is targeted
+- **Undo AI Block** — Restore combatants to their pre-automation state
 
-### Commanding the AI
+---
 
-- **Aggression dial** (0–100 per actor): 0 is a cautious defender, 100 a relentless chaser.
-- **Nerve override & Fearless**: starting morale and immunity to routing, for mindless undead and loyal guardians.
-- **Focus fire**: designation lives on the encounter, clears automatically when the target drops, and can also be driven from macros via `game.modules.get("melting-pot").api.setFocus(tokenId)` / `clearFocus()`.
+## Architecture & Macro API
 
-## How it works
-
-```
-combat hooks ──► engine (serialized boundary chain, locks, hard timeout)
-                   │
-                   ▼
-              perception ──► decision ──► executor / movement
-              (disposition via the system's own rules,
-               actions scored from CrucibleAction cost / range / usage)
+```text
+Foundry Combat Hooks ──▶ engine.js (serialized queue, duplicate locks, turn timeout)
+                             │
+                             ▼
+                       perception.js ──▶ decision.js ──▶ executor.js / movement.js
+                       (Crucible         (archetypes,     (CrucibleAction confirm,
+                        disposition)      morale, focus)   v14 TokenDocument#move BFS)
 ```
 
-- **Allegiance** comes from `CrucibleActor.getDispositionTowards` — the same rules the system plays by.
-- **Actions** are read from the actor's prepared `CrucibleAction` registry, filtered by affordability and reach. Costs apply only on chat-message confirmation, so the executor confirms each message it creates.
-- **Movement** repositions tokens physically through v14 `TokenDocument#move` pathfinding, budgeted at six strides per turn, wall- and token-collision-aware, with footprint spacing (including odd/mixed-width tokens on microgrids) so creatures never stack or walk through each other.
-- **Isolation**: every Crucible API call lives in [`scripts/compat.js`](scripts/compat.js) — the system is pre-1.0 and its APIs will move.
+- **System isolation**: All Crucible-specific API calls live in [`scripts/compat.js`](scripts/compat.js).
+- **Custom hook**: Fires `Hooks.callAll("meltingPotCombatEnd", combat, status)` when combat end is detected.
+- **Observability**: Keeps a rolling 200-turn decision trace with JSONL export (`trace`), optional debug console logging, speech bubbles, and a post-combat debrief whisper.
 
-The engine never acts while the game is paused, only runs on the GM client, and never touches a combatant an active player owns.
+### Macro API (`game.modules.get("melting-pot").api`)
 
-## Known limitations
+```js
+const mp = game.modules.get("melting-pot").api;
 
-- A hidden enemy is hunted through its last-known position (a 3-round memory) — the AI never reads the token's live position. Sightings on other scene levels are not chased yet, and detection modes (thermal, echolocation, blindsight) are not differentiated.
-- Automated movement requires a square grid; hex and gridless scenes fight in place.
-- Undo restores positions and resource pools — effects and chat narration from the undone actions remain.
+mp.openPanel();                  // Open the control panel
+mp.setAutomationActive(true);    // Toggle master switch
+mp.automateHostiles();           // Opt in all hostile combatants
+mp.forceAutomateTurn();          // Play current combatant's turn now
+mp.setFocus(tokenId);            // Focus fire a token (or mp.clearFocus())
+mp.evaluateCombatEnd();          // Check current encounter end status
+mp.undoBlock();                  // Restore pre-AI state
+```
 
-## Roadmap
+---
 
-All planned milestones (M1–M10: engagement, morale, spells, conditions, memory, safety, cinematics, bosses, verticality, focus fire) have shipped. A competitive audit against the reference 5e automation module, re-tested against Crucible 0.10.2's actual APIs, sets the next program in [ROADMAP.md](ROADMAP.md): M11–M20 — with M11 (wiring integrity: the damage-attribution pipeline had silently never been hooked up) shipped in 0.16.3, M12 (hidden-target pursuit through last-known positions) in 0.17.0, and M13 (AOE threat memory: pathing around persistent spell zones and hazards) in 0.18.0. The 0.18.2 round fixed six defects found by a live end-to-end run (rout stalls, guardian passivity, phantom movement accounting, ghost targets, round:null trace rows, and flying-target dead-ends — see [ROADMAP.md](ROADMAP.md) "Live-run fixes"). Next up: summons, taxonomy-driven archetype inference, group automation.
+## Known Limitations
+
+- **Grid type**: Automated movement requires a square grid; hex and gridless scenes fight in place.
+- **Hidden pursuit**: Tracks last-known positions for up to 3 rounds on the same scene level; detection modes (blindsight, thermal, etc.) are not differentiated.
+- **Undo scope**: Restores token positions and resource pools; chat messages and ActiveEffects created during undone turns remain.
+
+---
 
 ## Development
 
-`npm test` runs the unit suite (Node's built-in test runner, zero dependencies — 264 tests across 88 suites) over the decision pipeline, targeting, morale, memory, movement planning, combat-end tracking, and profile inference. Reference material kept locally for development is git-ignored: `crucible-master/` (system source) and `FoundryVTT-Node-14.368/` (Foundry build).
+```bash
+npm test
+```
+
+Runs the zero-dependency Node test suite (**264 tests across 88 suites**) covering perception, decision logic, targeting, movement/BFS collision, morale, memory, verticality, and combat-end tracking.
+
+---
 
 ## License
 
