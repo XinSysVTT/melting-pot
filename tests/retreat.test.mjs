@@ -187,11 +187,15 @@ describe("retreat: flee budget", () => {
       await maybeAutomateTurn(combat, "combatRound");
 
       const fallbacks = bubbleLog.filter(t => t === "Falling back!").length;
-      assert.equal(fallbacks, 2, "one flee attempt, then the spent budget ends the turn (the pre-fix loop spun to the ACTION_CAP announcing every step)");
+      // #9 cornered rat: the refused hop marks the router cornered — it stops
+      // fleeing (no spinning to the ACTION_CAP, as the pre-fix loop did) and
+      // fights back from where it stands; nothing in reach here, so it defends.
+      assert.equal(fallbacks, 1, "exactly one flee attempt — no flee-looping");
+      assert.ok(bubbleLog.includes("Cornered!"), "the cornered state is announced");
       assert.equal(moveCalls.length, 1, "exactly one (refused) move was attempted");
       const rows = rowsFor(router.id);
       assert.equal(rows.length, 1);
-      assert.equal(rows[0].actions, 0);
+      assert.equal(rows[0].actions, 1, "the cornered router defends instead of idling");
       assert.equal(rows[0].feet, 0);
     } finally {
       canvas.hud.bubbles.say = originalSay;

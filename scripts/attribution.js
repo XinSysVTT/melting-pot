@@ -15,6 +15,7 @@ import {debug} from "./logger.js";
 
 const ATTRIBUTION_WINDOW_MS = 12000;
 const listeners = [];
+const gainListeners = [];
 const lastHealth = new Map(); // actorId → {value, max}
 
 /**
@@ -25,11 +26,28 @@ export function onPoolLoss(fn) {
   listeners.push(fn);
 }
 
+/**
+ * Register a pool-gain listener (healing / restoration), dispatched from the same
+ * single baseline as losses so consumers never read pools themselves.
+ * @param {(actor, gained: number) => void} fn
+ */
+export function onPoolGain(fn) {
+  gainListeners.push(fn);
+}
+
 export function registerAttributionHooks() {
   Hooks.on("updateActor", (actor, change) => {
     if ( !change?.system?.resources || !game.combat?.started ) return;
     const pool = activePool(actor);
-    const lost = takePoolLoss(actor, pool);
+    const delta = takePoolDelta(actor, pool);
+    if ( delta > 0 ) {
+      for ( const fn of gainListeners ) {
+        try { fn(actor, delta); }
+        catch (err) { debug("attribution gain listener failed:", err); }
+      }
+      return;
+    }
+    const lost = -delta;
     if ( lost <= 0 ) return;
     const attacker = recentHostileAttacker(actor);
     debug(`attribution: ${actor.name} lost ${lost} ${pool === actor.resources?.wounds ? "wounds" : "health"}${attacker ? ` → ${attacker.name}` : ""}`);
@@ -57,12 +75,13 @@ function seedActor(actor) {
   if ( pool ) lastHealth.set(actor.id, {value: pool.value ?? 0, max: pool.max ?? 0});
 }
 
-/** Compare the pool's current value against the baseline; returns the positive loss. */
-function takePoolLoss(actor, pool) {
+/** Compare the pool's current value against the baseline; returns the signed
+ *  change (negative = loss, positive = gain; 0 without a baseline). */
+function takePoolDelta(actor, pool) {
   const previous = lastHealth.get(actor.id);
   lastHealth.set(actor.id, {value: pool?.value ?? 0, max: pool?.max ?? 0});
   if ( !previous ) return 0;
-  return Math.max(previous.value - (pool?.value ?? 0), 0);
+  return (pool?.value ?? 0) - previous.value;
 }
 
 /** The speaker of the most recent Crucible action message who is hostile to the victim. */

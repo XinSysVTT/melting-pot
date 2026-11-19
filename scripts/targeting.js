@@ -2,22 +2,32 @@ import {TUNING} from "./tuning.js";
 import {sharedCount} from "./memory.js";
 import * as compat from "./compat.js";
 import * as evaluation from "./evaluation.js";
+import {chooseVaried} from "./variety.js";
+import {resolveArchetype} from "./archetypes.js";
 import {debug} from "./logger.js";
 
 /**
- * Kill bonus (#8): score for an enemy we can plausibly drop this turn. Full bonus
- * when the expected damage over our remaining AP covers its remaining health,
- * otherwise a partial bonus proportional to the fraction we can take off.
- * Zero when the expectation is unknown (no defense/damage data).
+ * Kill assessment (#8): expected damage over our remaining AP against the
+ * enemy's remaining health, and the resulting bonus — full when the expectation
+ * covers it, otherwise a partial bonus proportional to the fraction we can take
+ * off. Zero when the expectation is unknown (no defense/damage data).
+ * @returns {{bonus: number, potential: number, remaining: number}}
  */
-export function killBonusFor(enemy, attackPool, ap) {
-  if ( !attackPool?.length || !(ap > 0) ) return 0;
+export function killAssessment(enemy, attackPool, ap) {
+  const none = {bonus: 0, potential: 0, remaining: 0};
+  if ( !attackPool?.length || !(ap > 0) ) return none;
   const remaining = enemy.actor?.resources?.health?.value;
-  if ( !Number.isFinite(remaining) || (remaining <= 0) ) return 0;
+  if ( !Number.isFinite(remaining) || (remaining <= 0) ) return none;
   const potential = evaluation.turnDamagePotential(attackPool, enemy.actor, ap, a => compat.actionCost(a).action);
-  if ( !Number.isFinite(potential) || (potential <= 0) ) return 0;
+  if ( !Number.isFinite(potential) || (potential <= 0) ) return {...none, remaining};
   const k = TUNING.targeting.killBonus;
-  return (potential >= remaining) ? k : k * TUNING.targeting.killPartialScale * (potential / remaining);
+  const bonus = (potential >= remaining) ? k : k * TUNING.targeting.killPartialScale * (potential / remaining);
+  return {bonus, potential, remaining};
+}
+
+/** Kill bonus alone (see killAssessment). */
+export function killBonusFor(enemy, attackPool, ap) {
+  return killAssessment(enemy, attackPool, ap).bonus;
 }
 
 /**
@@ -71,8 +81,10 @@ export function threatScoreFor(enemy, memory) {
  * @param {string} [options.actorId]       acting actor id
  * @returns {PerceivedCombatant|null}
  */
-export function pickTarget(enemies, profile, {preferRanged = false, selfToken = null, memory = null, actorId = null, attackPool = null, ap = 0} = {}) {
+export function pickTarget(enemies, profile, {preferRanged = false, selfToken = null, memory = null, actorId = null, attackPool = null, ap = 0, allies = null, variety = 0, rng = Math.random} = {}) {
   if ( !enemies?.length ) return null;
+  const vulnerable = (profile.protectWeight && allies?.length) ? vulnerableAllies(allies) : [];
+  const scored = [];
   const distanceWeight = preferRanged ? Math.max(profile.distanceWeight / 4, 0.5) : profile.distanceWeight;
   // Score per foot of distance — social penalties share this rate (tuning.targeting)
   // so crowding is measured in the same currency as distance and can never dominate it.
@@ -133,17 +145,58 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
       ? TUNING.targeting.engagedMeleeFeet : TUNING.targeting.engagedFeet;
     const socialFeet = Math.min(spreadFeet + (alliesEngaging * engagedPerFoe), TUNING.targeting.socialPenaltyCapFeet);
 
-    const killBonus = killBonusFor(enemy, attackPool, ap);
+    const kill = killAssessment(enemy, attackPool, ap);
+    const killBonus = kill.bonus;
     const threatBonus = threatScoreFor(enemy, memory);
 
-    const score = finishBonus + flankBonus + grudgeBonus + persistenceBonus + killBonus + threatBonus
-      - (socialFeet * feetRate) - distancePenalty
+    // Group tactics (#14):
+    //  - coordinated focus: when allies already picked this target this round and
+    //    together we can plausibly finish it, the spread tax flips into a bonus;
+    //  - bodyguarding: protective profiles prize enemies menacing a vulnerable ally.
+    const shared = (memory?.sharedTargets) ? sharedCount(memory, enemy.actor.id, actorId) : 0;
+    let groupBonus = 0;
+    let socialTax = socialFeet * feetRate;
+    if ( (shared > 0) && (kill.potential > 0) && (kill.remaining > 0) && (kill.potential < kill.remaining)
+      && (kill.potential * (1 + shared) >= kill.remaining) ) {
+      groupBonus += TUNING.group.groupFinishBonus;
+      socialTax = alliesEngaging * engagedPerFoe * feetRate; // no spread tax on a coordinated kill
+    }
+    const protectWeight = profile.protectWeight ?? 0;
+    if ( protectWeight && vulnerable.length && enemy.tokenDocument ) {
+      const menacing = vulnerable.some(a => {
+        try { return compat.distanceFeet(a.tokenDocument, enemy.tokenDocument) <= TUNING.group.protectRadiusFeet; }
+        catch { return false; }
+      });
+      if ( menacing ) groupBonus += protectWeight;
+    }
+
+    const score = finishBonus + flankBonus + grudgeBonus + persistenceBonus + killBonus + threatBonus + groupBonus
+      - socialTax - distancePenalty
       - levelPenalty - sightPenalty;
+    scored.push({item: enemy, score});
     if ( score > bestScore ) {
       bestScore = score;
       best = enemy;
     }
   }
-  debug("targeting: picked", best?.actor?.name, "score", bestScore.toFixed(1));
-  return best;
+  // Controlled randomness (#11): near-best targets compete by softmax
+  const chosen = chooseVaried(scored, variety, rng) ?? best;
+  debug("targeting: picked", chosen?.actor?.name, "best", best?.actor?.name, "score", bestScore.toFixed(1),
+    variety ? `(variety ${variety.toFixed(2)})` : "");
+  return chosen;
+}
+
+/**
+ * Allies worth protecting (#14): the badly wounded, healers, and ranged
+ * profiles (artillery) — the ones a guardian should stand between.
+ */
+export function vulnerableAllies(allies) {
+  return (allies ?? []).filter(a => {
+    if ( !a?.tokenDocument || a.incapacitated ) return false;
+    if ( (a.healthPct ?? 1) < TUNING.group.vulnerableHealthPct ) return true;
+    try {
+      if ( resolveArchetype(a.actor)?.prefersRanged ) return true;
+      return compat.spellActions(a.actor).some(s => compat.spellKind(s) === "heal");
+    } catch { return false; }
+  });
 }

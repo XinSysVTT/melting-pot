@@ -20,6 +20,7 @@
 import * as compat from "./compat.js";
 import {pickTarget} from "./targeting.js";
 import * as evaluation from "./evaluation.js";
+import {varietyFor} from "./variety.js";
 import {resolveArchetype} from "./archetypes.js";
 import {DISPOSITIONS} from "./morale.js";
 import {TUNING} from "./tuning.js";
@@ -108,8 +109,11 @@ export function decide(actor, snap, ctx) {
     b.attackPool.map(a => a.id).join(",") || "(none)",
     b.prone ? "PRONE" : "", b.exposed ? "EXPOSED" : "");
 
-  // 1. Routing overrides everything: drop it all and run from the nearest threat
-  if ( b.morale?.disposition === DISPOSITIONS.ROUTING ) {
+  // 1. Routing overrides everything: drop it all and run from the nearest threat.
+  //    A cornered router (its flee found nowhere to go this turn) fights back
+  //    like a wavering combatant instead: attacks in reach, never advances (#9).
+  const cornered = (b.morale?.disposition === DISPOSITIONS.ROUTING) && (ctx.cornered === true);
+  if ( (b.morale?.disposition === DISPOSITIONS.ROUTING) && !cornered ) {
     const nearest = b.enemies.slice().sort((a, b2) => a.distanceFeet - b2.distanceFeet)[0];
     if ( nearest ) {
       debug("decision: routing — flee");
@@ -154,7 +158,9 @@ export function decide(actor, snap, ctx) {
     memory: b.memory,
     actorId: b.actor.id,
     attackPool: b.attackPool,
-    ap: b.ap
+    ap: b.ap,
+    allies: b.allies,
+    variety: varietyFor(b.actor)
   });
   if ( !target ) return fillerPlan(b);
 
@@ -162,7 +168,15 @@ export function decide(actor, snap, ctx) {
   const support = supportPlan(b);
   if ( support ) return support;
 
-  const wavering = b.morale?.disposition === DISPOSITIONS.WAVERING;
+  const wavering = (b.morale?.disposition === DISPOSITIONS.WAVERING) || cornered;
+
+  // 4.2 Tactical withdrawal (#10): a steady combatant badly hurt but not broken
+  //     falls back toward an allied healer (or behind a better-placed ally) when
+  //     an enemy is on top of it, and — with a healer to wait for — holds
+  //     rather than pressing back in. Bosses and the fearless never withdraw.
+  const withdrawal = withdrawalPlan(b, wavering);
+  if ( withdrawal?.plan ) return withdrawal.plan;
+  const holdForHealer = withdrawal?.hold === true;
 
   // 4.5 Prone: any real movement stands you up (the system's own rule for non-crawl
   //     waypoints), and standing beats attacking through the prone bane. Wavering
@@ -283,8 +297,15 @@ export function decide(actor, snap, ctx) {
   // 6. Reposition: approach, or kite away when an enemy is inside half the standoff.
   //    Wavering combatants refuse to advance; an exposed one holds its ground rather
   //    than pressing in while it is easier to hit (retreat bias).
-  const advancing = !wavering && !b.exposed;
+  const advancing = !wavering && !b.exposed && !holdForHealer;
   if ( b.budgetFeet > 0 && (tooClose || advancing) ) {
+    // Synchronized charge (#14): a melee charger that cannot reach this turn and
+    // would arrive far ahead of its lagging allies waits for them once, instead
+    // of feeding itself in piecemeal
+    if ( !tooClose && chargeHold(b, target) ) {
+      debug("decision: holding the charge for lagging allies");
+      return fillerPlan(b); // defend while waiting (or end the turn)
+    }
     debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${b.budgetFeet}ft)`);
     // Approach moves also adjust elevation toward the target — a hovering drake
     // descends to engage, a ground hunter climbs toward an elevated foe. Only
@@ -414,6 +435,71 @@ function pursuitPlan(b, focusTokenId) {
     desiredRange: 0,
     goalCell: chosen.seen.cell
   };
+}
+
+/** Does this perceived ally carry a restoration spell? */
+function isHealer(entry) {
+  try { return compat.spellActions(entry.actor).some(s => compat.spellKind(s) === "heal"); }
+  catch { return false; }
+}
+
+/**
+ * Tactical withdrawal (#10). Returns {plan} to fall back now, {hold: true} to
+ * stop advancing while a healer is on the way, or null for normal behavior.
+ */
+function withdrawalPlan(b, wavering) {
+  const W = TUNING.withdraw;
+  if ( wavering || b.isBoss || !(b.selfHealthPct < W.healthPct) ) return null;
+  if ( b.actor.getFlag?.("melting-pot", "moraleImmune") === true ) return null; // the fearless stand
+  if ( !b.enemies.length ) return null;
+  const nearest = b.enemies.reduce((m, e) => (e.distanceFeet < m.distanceFeet ? e : m));
+  const livingAllies = b.allies.filter(a => !a.incapacitated && (a.actor !== b.actor));
+  const healers = livingAllies.filter(isHealer);
+  const pressed = nearest.distanceFeet <= W.threatFeet;
+
+  // Refuge: the nearest healer; otherwise the nearest ally standing well behind
+  // us relative to the closest enemy (the front line is between it and them)
+  let refuge = healers.sort((a, c) => a.distanceFeet - c.distanceFeet)[0] ?? null;
+  if ( !refuge && pressed ) {
+    refuge = livingAllies.filter(a => {
+      if ( !a.tokenDocument || !nearest.tokenDocument ) return false;
+      try { return compat.distanceFeet(a.tokenDocument, nearest.tokenDocument) >= nearest.distanceFeet + W.marginFeet; }
+      catch { return false; }
+    }).sort((a, c) => a.distanceFeet - c.distanceFeet)[0] ?? null;
+  }
+  if ( !refuge ) return null;
+  if ( pressed && (b.budgetFeet > 0) && (refuge.distanceFeet > W.refugeMinFeet) ) {
+    debug("decision: withdraw toward", refuge.actor.name, `(${Math.round(b.selfHealthPct * 100)}% health)`);
+    return {plan: {
+      type: "move", target: refuge, profile: {...b.profile, prefersRanged: false},
+      reason: "withdraw", desiredRange: 0
+    }};
+  }
+  return healers.length ? {hold: true} : null;
+}
+
+/**
+ * Synchronized charge (#14): should this melee combatant wait a turn for allies?
+ * Only when it cannot reach the target this turn anyway, no ally is already
+ * fighting the target, and some ally lags well behind — at most
+ * TUNING.group.maxChargeHolds times per combat so it never becomes a stalemate.
+ */
+function chargeHold(b, target) {
+  const G = TUNING.group;
+  if ( b.isBoss || b.profile.prefersRanged || !target.tokenDocument || !b.memory ) return false;
+  if ( target.distanceFeet <= b.budgetFeet + meleeRangeFeet() ) return false; // can strike this turn
+  b.memory.chargeHolds ??= new Map();
+  if ( (b.memory.chargeHolds.get(b.actor.id) ?? 0) >= G.maxChargeHolds ) return false;
+  const distTo = (a) => {
+    try { return compat.distanceFeet(a.tokenDocument, target.tokenDocument); } catch { return null; }
+  };
+  const allies = b.allies.filter(a => !a.incapacitated && a.tokenDocument && (a.actor !== b.actor));
+  if ( !allies.length ) return false;
+  const dists = allies.map(distTo).filter(Number.isFinite);
+  if ( dists.some(d => d <= TUNING.targeting.meleeBandFeet) ) return false; // someone is already in the fight
+  if ( !dists.some(d => d >= target.distanceFeet + G.chargeLeadFeet) ) return false; // nobody lagging
+  b.memory.chargeHolds.set(b.actor.id, (b.memory.chargeHolds.get(b.actor.id) ?? 0) + 1);
+  return true;
 }
 
 /** Preferred engagement distance in feet for a ranged profile: longest attack reach (spells included). */

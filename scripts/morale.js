@@ -15,7 +15,7 @@
  */
 import {MODULE_ID, getSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
-import {onPoolLoss} from "./attribution.js";
+import {onPoolLoss, onPoolGain} from "./attribution.js";
 import {TUNING} from "./tuning.js";
 import {say as sayLine} from "./dialogue.js";
 import {debug} from "./logger.js";
@@ -24,6 +24,7 @@ export const DISPOSITIONS = {STEADY: "steady", WAVERING: "wavering", ROUTING: "r
 
 /** Thresholds with hysteresis: rallying needs a higher score than breaking did. */
 const lastRoundApplied = new Map(); // `${actorId}` → round of last per-round adjustment
+const lastAttacker = new Map();     // victim actorId → actorId of whoever hurt them last (kill credit)
 
 /* -------------------------------------------- */
 /*  State                                       */
@@ -103,8 +104,37 @@ async function adjust(actor, delta, reason, combatRef = null) {
   }
   if ( current.disposition !== after ) {
     debug(`morale: ${actor.name} ${current.disposition} → ${after} (${level}, ${reason})`);
+    // Seeing a foe break heartens its enemies (#9)
+    if ( after === DISPOSITIONS.ROUTING ) {
+      await forEachOptedIn(actor, CONST.TOKEN_DISPOSITIONS.HOSTILE, (other) =>
+        adjust(other, +TUNING.morale.enemyRoutBoost, `${actor.name} broke and ran`, combat));
+    }
   } else {
     debug(`morale: ${actor.name} ${level} (${reason})`);
+  }
+}
+
+/** Important adversaries and elite/boss ranks lead their side. */
+export function isLeader(actor) {
+  const adv = actor?.system?.advancement;
+  return (adv?.important === true) || ["elite", "boss"].includes(adv?.rank);
+}
+
+/**
+ * Run `fn` for every living, opted-in actor on the canvas whose disposition
+ * toward `subject` is `disposition` (FRIENDLY = its side, HOSTILE = its enemies).
+ * Each actor is visited once even with several tokens.
+ */
+async function forEachOptedIn(subject, disposition, fn) {
+  const seen = new Set();
+  for ( const placeable of canvas.tokens?.placeables ?? [] ) {
+    const doc = placeable.document ?? placeable;
+    const other = doc.actor;
+    if ( !other || (other === subject) || seen.has(other.id) || !isOptedInListener(other) ) continue;
+    if ( compat.isDead(other) || compat.isIncapacitated(other) ) continue;
+    if ( compat.dispositionTowards(other, subject) !== disposition ) continue;
+    seen.add(other.id);
+    await fn(other, doc);
   }
 }
 
@@ -113,8 +143,14 @@ async function adjust(actor, delta, reason, combatRef = null) {
 /* -------------------------------------------- */
 
 export function registerMoraleHooks() {
-  // Damage → nerve loss is dispatched by attribution.js
-  onPoolLoss((actor, lost) => _trackDamage(actor, lost));
+  // Damage → nerve loss is dispatched by attribution.js; the attacker is
+  // remembered so a later death can credit the killer (#9)
+  onPoolLoss((actor, lost, attacker) => {
+    if ( attacker ) lastAttacker.set(actor.id, attacker.id);
+    return _trackDamage(actor, lost);
+  });
+  // Being healed steadies the nerve (#9)
+  onPoolGain((actor, gained) => _trackHeal(actor, gained));
   Hooks.on("updateActor", (actor) => {
     if ( !game.combat?.started ) return;
     _trackDeath(actor);
@@ -128,6 +164,7 @@ export function registerMoraleHooks() {
   Hooks.on("deleteCombat", (combat) => {
     // Morale flags are combat-keyed; they reset naturally on the next combat read
     lastRoundApplied.clear();
+    lastAttacker.clear();
   });
 }
 
@@ -144,20 +181,32 @@ async function _trackDamage(actor, lost) {
   await adjust(actor, delta, `took ${lost} ${reserve ? "wounds" : "damage"}`);
 }
 
-/** Ally deaths shake everyone on the same side. */
+/** Ally deaths shake everyone on the same side — a fallen leader far more (#9).
+ *  The same death heartens the other side, the killer most of all. */
 async function _trackDeath(actor) {
   if ( !compat.isDead(actor) ) return;
   const key = `dead:${actor.id}:${game.combat?.id}`;
   if ( lastRoundApplied.get(key) ) return; // announce once
   lastRoundApplied.set(key, true);
   const D = CONST.TOKEN_DISPOSITIONS;
-  for ( const placeable of canvas.tokens?.placeables ?? [] ) {
-    const doc = placeable.document ?? placeable;
-    const other = doc.actor;
-    if ( !other || (other === actor) || !isOptedInListener(other) ) continue;
-    if ( compat.dispositionTowards(other, actor) !== D.FRIENDLY ) continue;
-    await adjust(other, -TUNING.morale.allyDeathPenalty, `ally ${actor.name} died`);
-  }
+  const leader = isLeader(actor);
+  const penalty = leader ? TUNING.morale.leaderDeathPenalty : TUNING.morale.allyDeathPenalty;
+  await forEachOptedIn(actor, D.FRIENDLY, (other) =>
+    adjust(other, -penalty, `${leader ? "leader" : "ally"} ${actor.name} died`));
+  const killerId = lastAttacker.get(actor.id) ?? null;
+  await forEachOptedIn(actor, D.HOSTILE, (other) => {
+    const killer = other.id === killerId;
+    const boost = TUNING.morale.enemyDeathBoost + (killer ? TUNING.morale.killBoost : 0);
+    return adjust(other, +boost, killer ? `killed ${actor.name}` : `enemy ${actor.name} fell`);
+  });
+}
+
+/** Restoration steadies the nerve, scaled lightly by how much came back. */
+async function _trackHeal(actor, gained) {
+  if ( !(gained > 0) || !isOptedInListener(actor) ) return;
+  const current = stateFor(actor);
+  if ( !current || (current.level >= startingMorale(actor)) ) return;
+  await adjust(actor, +TUNING.morale.healBoost, `healed ${gained}`);
 }
 
 function isOptedInListener(actor) {
@@ -178,6 +227,7 @@ async function _perRoundAdjustments(combat) {
     const D = CONST.TOKEN_DISPOSITIONS;
     let enemies = 0;
     let allies = 0;
+    let leaderNearby = false;
     for ( const placeable of canvas.tokens?.placeables ?? [] ) {
       const doc = placeable.document ?? placeable;
       const other = doc.actor;
@@ -190,17 +240,24 @@ async function _perRoundAdjustments(combat) {
       if ( d > TUNING.morale.regenRadius ) continue;
       const disposition = compat.dispositionTowards(actor, other);
       if ( disposition === D.HOSTILE ) enemies++;
-      else if ( disposition === D.FRIENDLY ) allies++;
+      else if ( disposition === D.FRIENDLY ) {
+        allies++;
+        if ( isLeader(other) ) leaderNearby = true;
+      }
     }
+    // A leader at your side steadies you (#9): its aura softens the outnumbered
+    // penalty and adds to a quiet round's recovery
+    const aura = leaderNearby ? TUNING.morale.leaderAura : 0;
     if ( enemies >= TUNING.morale.outnumberRatio * (allies + 1) ) {
-      await adjust(actor, -TUNING.morale.outnumberPenalty, `outnumbered locally (${enemies}v${allies})`, combat);
+      const delta = -TUNING.morale.outnumberPenalty + aura;
+      if ( delta !== 0 ) await adjust(actor, delta, `outnumbered locally (${enemies}v${allies})${aura ? ", leader near" : ""}`, combat);
     } else {
       // The combat ARGUMENT, not the global: the hook's combat is authoritative
       // and the global can already have transitioned by the time we get here.
       const current = stateFor(actor, combat);
       const ceiling = startingMorale(actor);
       if ( current && (current.level < ceiling) ) {
-        await adjust(actor, +TUNING.morale.regenPerRound, `steady round`, combat);
+        await adjust(actor, +TUNING.morale.regenPerRound + aura, `steady round${aura ? ", leader near" : ""}`, combat);
       }
     }
   }

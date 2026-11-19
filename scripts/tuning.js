@@ -18,7 +18,14 @@ export const TUNING = {
     outnumberPenalty: 6,
     outnumberRatio: 2,    // enemies >= ratio × (allies + 1) counts as outnumbered
     regenPerRound: 4,
-    regenRadius: 30       // feet — "local" battlefield for outnumbering checks
+    regenRadius: 30,      // feet — "local" battlefield for outnumbering checks
+    // Morale v2 (#9)
+    leaderDeathPenalty: 25, // an Important / elite / boss ally falling (replaces allyDeathPenalty)
+    enemyDeathBoost: 5,   // an enemy falls
+    killBoost: 8,         // extra for the combatant credited with the kill
+    enemyRoutBoost: 4,    // an enemy breaks and runs
+    healBoost: 6,         // being healed
+    leaderAura: 3         // per round with a friendly leader within regenRadius
   },
 
   /* Targeting */
@@ -82,6 +89,31 @@ export const TUNING = {
     crossLevelPenalty: 30,     // target-scoring penalty for an enemy on another level
     transitionArriveCells: 1.5, // how close to a level transition counts as "standing in it"
     meleeVerticalLimit: 4      // ft — beyond this, melee profiles deprioritize the target
+  },
+
+  /* Tactical withdrawal (#10) */
+  withdraw: {
+    healthPct: 0.35,      // steady combatants below this health fraction fall back
+    threatFeet: 10,       // ...when an enemy is at least this close
+    marginFeet: 10,       // a "behind the line" ally must be this much farther from the enemy than us
+    refugeMinFeet: 3      // already this close to the refuge: no further withdrawal
+  },
+
+  /* Group tactics (#14) */
+  group: {
+    groupFinishBonus: 10,   // allies already on a target we can finish together this round
+    protectRadiusFeet: 10,  // an enemy this close to a vulnerable ally is "menacing" it
+    vulnerableHealthPct: 0.5, // allies below this health count as vulnerable
+    chargeLeadFeet: 20,     // a melee charger this far ahead of its lagging allies waits for them
+    maxChargeHolds: 1       // waits per combatant per combat (never a standing stalemate)
+  },
+
+  /* Controlled randomness (#11) */
+  variety: {
+    maxTemperature: 6,    // softmax temperature (score points) at 100% variety and the dullest mind
+    marginScore: 8,       // only targets within this many points of the best are ever considered
+    intellectCap: 10,     // intellect at/above which a mind is fully "sharp" (temperature floor)
+    sharpFloor: 0.25      // fraction of the temperature a sharp mind keeps
   },
 
   /* Hidden-target pursuit (M12) */

@@ -427,6 +427,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
   let verticalMoved = 0;
   let lastTargetName = null;
   let searchedThisTurn = false;
+  let cornered = false; // a routing flee found nowhere to go this turn (#9)
   const rejected = new Set(); // actions the system refused this turn — try something else
 
   // Pacing budget: never START a step whose worst-case trailing pacing cannot fit
@@ -453,7 +454,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     // Every visible enemy pins its position in the shared last-known store —
     // this is what hidden-target pursuit hunts from when sight breaks later
     noteSightings(memory, actor, snap.enemies, combat?.round ?? 0);
-    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory, focus: getFocus(combat), searched: searchedThisTurn});
+    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory, focus: getFocus(combat), searched: searchedThisTurn, cornered});
     if ( !plan ) break;
 
     // Persistence for EVERY target-bearing plan (attack, move, flee): chase- and
@@ -462,7 +463,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     // The turn's own store is passed explicitly: re-deriving it from the
     // game.combat global here would reset the whole memory mid-round-transition
     // and write persistence into a throwaway store.
-    if ( plan.target ) {
+    if ( plan.target && (plan.reason !== "withdraw") ) {
       memoryApi.recordPlanTarget(actor, plan, memory);
     }
 
@@ -481,6 +482,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         : plan.reason === "kite" ? "Keeping my distance!"
         : plan.reason === "stand" ? "Standing up!"
         : plan.reason === "pursue" ? `Hunting for ${plan.target.actor.name}!`
+        : plan.reason === "withdraw" ? `Falling back to ${plan.target.actor.name}!`
         : `Moving in on ${plan.target.actor.name}!`);
       // Retreating creatures escape first so leaving engagement does not provoke
       // reactive strikes from the creatures they are fleeing. The precheck keeps
@@ -526,6 +528,12 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         if ( result.moved <= 0 ) {
           debug(`movement produced no progress (${result.reason}); ending move phase.`);
           budgetFeet = 0; // stop proposing moves this turn, but attacks may still fire
+          // Cornered rat (#9): a rout with nowhere to run turns and fights
+          // instead of flee-looping into the defend filler
+          if ( plan.reason === "flee" ) {
+            cornered = true;
+            announce(tokenDocument, "Cornered!");
+          }
         } else {
           feetMoved += result.moved;
           budgetFeet -= result.moved;
@@ -538,7 +546,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
           }
           // One retreat hop per turn: kiting stops to fight, fleeing has its distance —
           // running on hopped until the ACTION_CAP in the live run
-          if ( (plan.reason === "kite") || (plan.reason === "flee") ) budgetFeet = 0;
+          if ( (plan.reason === "kite") || (plan.reason === "flee") || (plan.reason === "withdraw") ) budgetFeet = 0;
           // The AI repositions physically via TokenDocument#move, bypassing the
           // system's move action — apply the stand-up that movement would grant
           if ( wasProne ) {
