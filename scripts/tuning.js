@@ -66,6 +66,7 @@ export const TUNING = {
     buffHurtThreshold: 0.75, // self-buff when health falls below this
     buffEngagedRadiusCells: 3, // "engaged" for buff purposes
     aoeMinCluster: 2,     // region spells need at least this many enemies in the area
+    aoeMaxAllyHits: 0,    // region spells are skipped when more allies than this stand in the area
     aoeDefaultRadius: 15  // feet, when the action doesn't declare a size
   },
 

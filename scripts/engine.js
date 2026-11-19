@@ -585,31 +585,36 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
       if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${actor.id}:${plan.actionId}`);
       // One search per turn at a last-known position — then the filler defends
       if ( plan.actionId === "search" ) searchedThisTurn = true;
-      // Skirmisher strike-and-fade: hit, then Escape + step out of engagement
-      // before the enemy can answer, if Action Points remain
-      if ( (b0?.profile?.id === "skirmisher") && (compat.actionPoints(actor).value >= 2) && plan.target ) {
-        const escape = compat.actions(actor)?.escape;
+      // Skirmisher strike-and-fade: hit, then step out of engagement before the
+      // enemy can answer. No `escape` preamble — Crucible's escape is
+      // restraint-only (always refused here), and the AI's physical
+      // TokenDocument#move never provokes reactive strikes anyway (0.18.2). The
+      // fade is charged against the movement budget actually left this turn.
+      if ( (b0?.profile?.id === "skirmisher") && plan.target && (budgetFeet > 0) ) {
         const targetToken = plan.target.tokenDocument ?? compat.getToken(plan.target.actor);
+        const engagementFt = actor.system?.movement?.engagement ?? 5;
         const stillEngaged = targetToken
-          ? (compat.distanceFeet(tokenDocument, targetToken?.document ?? targetToken) <= (actor.system?.movement?.engagement ?? 5))
+          ? (compat.distanceFeet(tokenDocument, targetToken?.document ?? targetToken) <= engagementFt)
           : false;
-        if ( escape && !rejected.has("escape") && compat.isAffordable(escape, actor)
-          && compat.canActorUseAction(actor, "escape") && stillEngaged ) {
+        if ( stillEngaged ) {
           announce(tokenDocument, "Strike and fade!");
-            const fade = await executePlan(actor, {type: "filler", actionId: "escape"}, {tokenDocument});
-            if ( !fade?.rejected ) {
-              actionsTaken++;
-              const step = await moveTowards(snap, {
-                type: "move",
-                target: plan.target,
-                profile: {...b0.profile, standoffPct: 0.8, prefersRanged: false},
-                reason: "kite",
-                desiredRange: (actor.system?.movement?.engagement ?? 5) * 2
-              }, Math.max(compat.turnMovementFeet(actor) - Math.round(compat.distanceFeet(tokenDocument, targetToken?.document ?? tokenDocument)), 0) || 10);
-              verticalMoved += Number(step?.verticalFt ?? 0);
-              if ( step.moved > 0 ) { feetMoved += step.moved; actionsTaken++; }
-          } else {
-            rejected.add("escape");
+          // prefersRanged routes moveTowards to the standoff (retreat) goal; the
+          // old `prefersRanged: false` picked the ENGAGE goal, so an adjacent
+          // skirmisher had nowhere closer to go and the fade never moved
+          const step = await moveTowards(snap, {
+            type: "move",
+            target: plan.target,
+            profile: {...b0.profile, standoffPct: 0.8, prefersRanged: true},
+            reason: "kite",
+            desiredRange: engagementFt * 2
+          }, budgetFeet);
+          verticalMoved += Number(step?.verticalFt ?? 0);
+          if ( step?.moved > 0 ) {
+            feetMoved += step.moved;
+            // One retreat hop per turn (same rule as kite/flee): with budget
+            // left, the next decision step walked straight back into reach
+            budgetFeet = 0;
+            actionsTaken++;
           }
         }
       }

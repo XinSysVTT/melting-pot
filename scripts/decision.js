@@ -174,9 +174,16 @@ export function decide(actor, snap, ctx) {
   const standoff = b.profile.prefersRanged ? standoffRange(b) : 0;
   const chosen = selectAttack(b, target);
   const tooClose = b.profile.prefersRanged && (target.distanceFeet < standoff * 0.5);
-  if ( chosen && !tooClose ) {
-    debug("decision: attack", chosen.id, "→", target.actor.name);
-    return {type: "attack", actionId: chosen.id, label: chosen.name ?? chosen.id, target};
+  // A ranged profile crowded inside half its standoff kites first — but when it
+  // cannot move (budget spent by the one-hop kite, boxed in, or a turn that
+  // started with no movement) it fights from where it stands instead of
+  // defending with a valid attack in hand. Crowded, a melee option in reach
+  // beats shooting point-blank.
+  const canKite = b.budgetFeet > 0;
+  if ( chosen && (!tooClose || !canKite) ) {
+    const pick = tooClose ? (selectAttack(b, target, {meleeOnly: true}) ?? chosen) : chosen;
+    debug("decision: attack", pick.id, "→", target.actor.name, tooClose ? "(crowded, cannot kite)" : "");
+    return {type: "attack", actionId: pick.id, label: pick.name ?? pick.id, target};
   }
 
   // 5.5 Verticality: the target lives on another LEVEL and nothing in the pool can
@@ -428,7 +435,7 @@ function standoffRange(b) {
  * ties break on higher AP cost (spend big hits while points remain). Bosses and elites
  * favor their Heroism-fueled actions while the resource lasts.
  */
-function selectAttack(b, target) {
+function selectAttack(b, target, {meleeOnly = false} = {}) {
   const melee = meleeRangeFeet();
   // Attack ranges are measured body-edge to body-edge; perception's distanceFeet is
   // center-to-center. A size-4 brute touching a foe sits 4 ft out center-to-center —
@@ -445,6 +452,7 @@ function selectAttack(b, target) {
   for ( const action of b.attackPool ) {
     const isRanged = compat.isRangedAction(action);
     const isMelee = compat.isMeleeAction(action);
+    if ( meleeOnly && isRanged ) continue;
     // Line of sight: no shooting (or swinging) through the walls of a house
     if ( target.sightBlocked === true ) continue;
     if ( !isRanged && !sameLevel ) continue; // no melee across levels
@@ -460,17 +468,17 @@ function selectAttack(b, target) {
     if ( effective > maxRange ) continue;
 
     // AOE discipline: region spells want a cluster — at least two enemies in the
-    // effect area, otherwise the focus cost is wasted on a single victim
+    // effect area, otherwise the focus cost is wasted on a single victim — and
+    // must not catch allies in the blast (friendly fire)
     if ( compat.spellKind(action) === "region" ) {
       const radius = Number.isFinite(action.target?.size) ? action.target.size : TUNING.support.aoeDefaultRadius;
-      const near = b.enemies.filter(e => {
-        if ( target.tokenDocument && e.tokenDocument && compat.distanceFeet ) {
-          try { return compat.distanceFeet(target.tokenDocument, e.tokenDocument) <= radius; }
-          catch { return Math.abs(e.distanceFeet - target.distanceFeet) <= radius; }
-        }
-        return Math.abs(e.distanceFeet - target.distanceFeet) <= radius;
-      }).length;
+      const near = countWithin(b.enemies, target, radius);
       if ( near < TUNING.support.aoeMinCluster ) continue;
+      const friendly = countWithin(b.allies.filter(a => !a.incapacitated), target, radius);
+      if ( friendly > TUNING.support.aoeMaxAllyHits ) {
+        debug("decision: AOE", action.id, `skipped — ${friendly} ally(s) in the blast`);
+        continue;
+      }
     }
 
     let fit = (isMelee && (targetRange <= melee)) ? 2 : isRanged ? 2 : 1;
@@ -496,6 +504,40 @@ function estimateDamage(action) {
   return Math.round((base + bonus) * mult);
 }
 
+/**
+ * How many perceived combatants stand within `radius` feet of `target` — the
+ * AOE footprint test. Measures token-to-token when both documents are known,
+ * otherwise approximates from each entry's distance to the acting actor.
+ */
+function countWithin(entries, target, radius) {
+  return entries.filter(e => {
+    if ( e === target ) return true;
+    if ( target.tokenDocument && e.tokenDocument ) {
+      try {
+        const d = compat.distanceFeet(target.tokenDocument, e.tokenDocument);
+        if ( Number.isFinite(d) ) return d <= radius;
+      } catch { /* fall through to the approximation */ }
+    }
+    return Math.abs(e.distanceFeet - target.distanceFeet) <= radius;
+  }).length;
+}
+
+/**
+ * Feet a restoration spell can reach from the caster: 0 for self-only, the
+ * declared range (plus area) for targeted heals, the area radius for
+ * caster-centred pulses/auras. Unknown shapes fail open (Infinity) so an
+ * unrecognised heal is still attempted rather than silently never cast.
+ */
+function healReachFeet(heal) {
+  const type = heal?.target?.type;
+  if ( type === "self" ) return 0;
+  const size = Number.isFinite(heal?.target?.size) ? heal.target.size : null;
+  const max = heal?.range?.maximum;
+  if ( Number.isFinite(max) && (max > 0) ) return max + (size ?? 0);
+  if ( (type === "pulse") || (type === "aura") ) return size ?? TUNING.support.aoeDefaultRadius;
+  return Infinity;
+}
+
 /** End-of-turn filler: defend if affordable, otherwise end the turn. */
 function fillerPlan(b) {
   const defend = compat.actions(b.actor)?.defend;
@@ -518,15 +560,25 @@ function supportPlan(b) {
   const healSpells = b.spells.filter(s =>
     (compat.spellKind(s) === "heal") && !b.rejected.has(s.id) && compat.isAffordable(s, b.actor));
   if ( healSpells.length ) {
+    const heal = healSpells.sort((a, b2) => (b2.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
+    // Only allies the heal can actually reach: an out-of-range pick is rejected
+    // by the system and burns the heal for the rest of the turn, leaving a
+    // reachable second ally unhealed. Self is always reachable.
+    const reach = healReachFeet(heal);
+    const inReach = (a) => {
+      if ( a.actor === b.actor ) return true;
+      const edge = compat.edgeDistanceFeet(a.distanceFeet, a.tokenDocument, b.snap.self);
+      const d = Number.isFinite(edge) ? Math.max(edge, 0) : a.distanceFeet;
+      return d <= reach;
+    };
     const wounded = [
       ...b.allies,
       ...(b.selfHealthPct < TUNING.support.healThreshold
         ? [{actor: b.actor, healthPct: b.selfHealthPct, tokenDocument: b.snap.self, distanceFeet: 0}]
         : [])
-    ].filter(a => (a.healthPct < TUNING.support.healThreshold) && !a.incapacitated)
+    ].filter(a => (a.healthPct < TUNING.support.healThreshold) && !a.incapacitated && inReach(a))
      .sort((a, b2) => a.healthPct - b2.healthPct)[0];
     if ( wounded ) {
-      const heal = healSpells.sort((a, b2) => (b2.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
       debug("decision: support heal →", wounded.actor?.name ?? "self", `(${Math.round(wounded.healthPct * 100)}%)`);
       return {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded};
     }

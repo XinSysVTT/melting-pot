@@ -429,9 +429,12 @@ export async function moveTowards(snap, plan, budgetFeet) {
     return {moved, verticalFt: 0, reason: moved > 0 ? "moved" : "blocked"};
   }
 
-  // Already in the desired position?
+  // Already in the desired position? Only meaningful while closing in: a kite
+  // is issued precisely BECAUSE the target is inside the standoff, so this
+  // short-circuit used to swallow every kite as "in-standoff" — artillery never
+  // backed away, its budget was zeroed for "no progress", and it defended.
   const desiredRange = plan.desiredRange ?? 0;
-  if ( plan.target && plan.profile.prefersRanged
+  if ( plan.target && plan.profile.prefersRanged && (plan.reason !== "kite")
     && (plan.target.distanceFeet <= desiredRange * 1.1) ) {
     return {moved: 0, verticalFt: 0, reason: "in-standoff"};
   }

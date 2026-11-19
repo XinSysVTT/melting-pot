@@ -182,6 +182,10 @@ async function _perRoundAdjustments(combat) {
       const doc = placeable.document ?? placeable;
       const other = doc.actor;
       if ( !other || (other === actor) ) continue;
+      // The fallen neither threaten nor reassure: corpses and the incapacitated
+      // used to count toward local odds, so a lone survivor beside three dead
+      // foes read as outnumbered
+      if ( compat.isDead(other) || compat.isIncapacitated(other) ) continue;
       const d = compat.distanceFeet(token, doc);
       if ( d > TUNING.morale.regenRadius ) continue;
       const disposition = compat.dispositionTowards(actor, other);
