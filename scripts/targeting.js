@@ -1,6 +1,55 @@
 import {TUNING} from "./tuning.js";
 import {sharedCount} from "./memory.js";
+import * as compat from "./compat.js";
+import * as evaluation from "./evaluation.js";
 import {debug} from "./logger.js";
+
+/**
+ * Kill bonus (#8): score for an enemy we can plausibly drop this turn. Full bonus
+ * when the expected damage over our remaining AP covers its remaining health,
+ * otherwise a partial bonus proportional to the fraction we can take off.
+ * Zero when the expectation is unknown (no defense/damage data).
+ */
+export function killBonusFor(enemy, attackPool, ap) {
+  if ( !attackPool?.length || !(ap > 0) ) return 0;
+  const remaining = enemy.actor?.resources?.health?.value;
+  if ( !Number.isFinite(remaining) || (remaining <= 0) ) return 0;
+  const potential = evaluation.turnDamagePotential(attackPool, enemy.actor, ap, a => compat.actionCost(a).action);
+  if ( !Number.isFinite(potential) || (potential <= 0) ) return 0;
+  const k = TUNING.targeting.killBonus;
+  return (potential >= remaining) ? k : k * TUNING.targeting.killPartialScale * (potential / remaining);
+}
+
+/**
+ * Threat score (#8): how dangerous an enemy is to our side — its hardest-hitting
+ * known attack, the damage it has already dealt this combat (attribution
+ * ledger), and a role bonus for healers who undo our work.
+ */
+export function threatScoreFor(enemy, memory) {
+  const t = TUNING.targeting;
+  const actor = enemy.actor;
+  let bestHit = 0;
+  for ( const a of Object.values(compat.actions(actor) ?? {}) ) {
+    if ( !compat.isAttackAction(a) ) continue;
+    const parts = evaluation.damageParts(a);
+    if ( parts ) bestHit = Math.max(bestHit, parts.base + parts.bonus);
+  }
+  let healer = false;
+  try {
+    for ( const s of compat.spellActions(actor) ) {
+      const kind = compat.spellKind(s);
+      if ( kind === "heal" ) healer = true;
+      else if ( compat.isAttackAction(s) ) {
+        const parts = evaluation.damageParts(s);
+        if ( parts ) bestHit = Math.max(bestHit, parts.base + parts.bonus);
+      }
+    }
+  } catch { /* spell data unavailable — weapons only */ }
+  let dealt = 0;
+  for ( const byAttacker of memory?.grudges?.values?.() ?? [] ) dealt += byAttacker?.get?.(actor.id) ?? 0;
+  const raw = Math.min(bestHit + (dealt * t.threatDealtScale), t.threatCap);
+  return (raw * t.threatScale) + (healer ? t.healerBonus : 0);
+}
 
 /**
  * Pick the best target from a snapshot's enemy list.
@@ -22,7 +71,7 @@ import {debug} from "./logger.js";
  * @param {string} [options.actorId]       acting actor id
  * @returns {PerceivedCombatant|null}
  */
-export function pickTarget(enemies, profile, {preferRanged = false, selfToken = null, memory = null, actorId = null} = {}) {
+export function pickTarget(enemies, profile, {preferRanged = false, selfToken = null, memory = null, actorId = null, attackPool = null, ap = 0} = {}) {
   if ( !enemies?.length ) return null;
   const distanceWeight = preferRanged ? Math.max(profile.distanceWeight / 4, 0.5) : profile.distanceWeight;
   // Score per foot of distance — social penalties share this rate (tuning.targeting)
@@ -84,7 +133,10 @@ export function pickTarget(enemies, profile, {preferRanged = false, selfToken = 
       ? TUNING.targeting.engagedMeleeFeet : TUNING.targeting.engagedFeet;
     const socialFeet = Math.min(spreadFeet + (alliesEngaging * engagedPerFoe), TUNING.targeting.socialPenaltyCapFeet);
 
-    const score = finishBonus + flankBonus + grudgeBonus + persistenceBonus
+    const killBonus = killBonusFor(enemy, attackPool, ap);
+    const threatBonus = threatScoreFor(enemy, memory);
+
+    const score = finishBonus + flankBonus + grudgeBonus + persistenceBonus + killBonus + threatBonus
       - (socialFeet * feetRate) - distancePenalty
       - levelPenalty - sightPenalty;
     if ( score > bestScore ) {

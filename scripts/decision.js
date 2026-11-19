@@ -19,6 +19,7 @@
  */
 import * as compat from "./compat.js";
 import {pickTarget} from "./targeting.js";
+import * as evaluation from "./evaluation.js";
 import {resolveArchetype} from "./archetypes.js";
 import {DISPOSITIONS} from "./morale.js";
 import {TUNING} from "./tuning.js";
@@ -151,7 +152,9 @@ export function decide(actor, snap, ctx) {
     preferRanged: b.profile.prefersRanged,
     selfToken: snap.selfToken,
     memory: b.memory,
-    actorId: b.actor.id
+    actorId: b.actor.id,
+    attackPool: b.attackPool,
+    ap: b.ap
   });
   if ( !target ) return fillerPlan(b);
 
@@ -488,7 +491,31 @@ function selectAttack(b, target, {meleeOnly = false} = {}) {
   }
   ranked.sort((a, b2) => (b2.fit - a.fit) || (b2.damage - a.damage) || (b2.cost - a.cost));
   debug("decision: attack ranked", ranked.map(r => `${r.action.id}(${r.fit}/${r.damage})`).join(", "));
-  return ranked[0]?.action ?? null;
+  if ( !ranked.length ) return null;
+
+  // Expected value + turn planning (#6, #7): within the best fit tier, when every
+  // candidate's expected damage against THIS target is computable (defense,
+  // resistance and damage data present), pick the opening action of the best
+  // AP sequence — e.g. two 2-AP strikes beat one 4-AP swing that rarely lands,
+  // and a damage type the target resists falls behind one it does not. Any
+  // unknown keeps the legacy fit/damage/cost order rather than ranking on guesses.
+  const tier = ranked.filter(r => r.fit === ranked[0].fit);
+  const evOf = (r) => evaluation.expectedDamage(r.action, target.actor);
+  const tierEV = tier.map(r => ({r, ev: evOf(r)}));
+  if ( tierEV.every(t => t.ev) ) {
+    const repeatable = ranked
+      .filter(r => !evaluation.scarce(r.action))
+      .map(r => ({cost: r.cost, value: evOf(r)?.expected ?? 0}));
+    const first = tierEV.map((t, i) => ({key: i, cost: t.r.cost, value: t.ev.expected}));
+    const best = evaluation.planFirstAction(first, repeatable, b.ap);
+    if ( best ) {
+      const pick = tierEV[best.key];
+      debug("decision: EV plan", pick.r.action.id,
+        `(pHit ${Math.round(pick.ev.pHit * 100)}%, ev ${pick.ev.expected.toFixed(1)}, turn ${best.total.toFixed(1)})`);
+      return pick.r.action;
+    }
+  }
+  return ranked[0].action;
 }
 
 /** Expected damage for an attack action: the resolved damage pool (weapon or
