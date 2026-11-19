@@ -18,13 +18,14 @@
  *   null                                            — end the turn
  */
 import * as compat from "./compat.js";
-import {pickTarget} from "./targeting.js";
+import {pickTarget, killAssessment} from "./targeting.js";
 import * as evaluation from "./evaluation.js";
 import {varietyFor} from "./variety.js";
 import {resolveArchetype} from "./archetypes.js";
 import {DISPOSITIONS} from "./morale.js";
 import {TUNING} from "./tuning.js";
-import {tokenCenter, cellDistance} from "./utils.js";
+import {tokenCenter, cellDistance, pointToCell} from "./utils.js";
+import {pathCells} from "./movement.js";
 import {getSetting, SETTINGS} from "./settings.js";
 import {debug} from "./logger.js";
 
@@ -164,30 +165,39 @@ export function decide(actor, snap, ctx) {
   });
   if ( !target ) return fillerPlan(b);
 
-  // 4. Support casting before offense: heal, then buff
-  const support = supportPlan(b);
-  if ( support ) return support;
-
+  // 4. Competing behaviors (#12). Support casting, tactical withdrawal, standing
+  //    up and attacking each PROPOSE a plan with a score; the best one wins. The
+  //    scores (TUNING.behavior) keep the old priority order as the default —
+  //    support before offense, standing before swinging prone — but real
+  //    trade-offs now resolve by value: a kill shot beats falling back or
+  //    standing up, an urgent heal beats a kill shot, a scratch heal does not.
+  //    Movement (level transitions, approach, kite) remains the fallback when
+  //    nothing here proposes anything.
   const wavering = (b.morale?.disposition === DISPOSITIONS.WAVERING) || cornered;
+  const S = TUNING.behavior;
+  const candidates = [];
 
-  // 4.2 Tactical withdrawal (#10): a steady combatant badly hurt but not broken
-  //     falls back toward an allied healer (or behind a better-placed ally) when
-  //     an enemy is on top of it, and — with a healer to wait for — holds
-  //     rather than pressing back in. Bosses and the fearless never withdraw.
+  const support = supportPlan(b);
+  if ( support ) candidates.push(support);
+
+  //    Tactical withdrawal (#10): a steady combatant badly hurt but not broken
+  //    falls back toward an allied healer (or behind a better-placed ally) when
+  //    an enemy is on top of it, and — with a healer to wait for — holds
+  //    rather than pressing back in. Bosses and the fearless never withdraw.
   const withdrawal = withdrawalPlan(b, wavering);
-  if ( withdrawal?.plan ) return withdrawal.plan;
+  if ( withdrawal?.plan ) candidates.push({id: "withdraw", plan: withdrawal.plan, score: S.withdraw});
   const holdForHealer = withdrawal?.hold === true;
 
-  // 4.5 Prone: any real movement stands you up (the system's own rule for non-crawl
-  //     waypoints), and standing beats attacking through the prone bane. Wavering
-  //     combatants stay down rather than advance; boxed-in ones produce no movement
-  //     and fall through to attacking prone.
+  //    Prone: any real movement stands you up (the system's own rule for non-crawl
+  //    waypoints), and standing beats attacking through the prone bane. Wavering
+  //    combatants stay down rather than advance; boxed-in ones produce no movement
+  //    and fall through to attacking prone.
   if ( b.prone && !wavering && (b.budgetFeet > 0) ) {
-    debug("decision: move (stand up from prone)");
-    return {type: "move", target, profile: b.profile, reason: "stand", desiredRange: 0};
+    candidates.push({id: "stand", score: S.stand,
+      plan: {type: "move", target, profile: b.profile, reason: "stand", desiredRange: 0}});
   }
 
-  // 5. Offense: the best attack usable at this distance
+  //    Offense: the best attack usable at this distance
   const standoff = b.profile.prefersRanged ? standoffRange(b) : 0;
   const chosen = selectAttack(b, target);
   const tooClose = b.profile.prefersRanged && (target.distanceFeet < standoff * 0.5);
@@ -199,8 +209,17 @@ export function decide(actor, snap, ctx) {
   const canKite = b.budgetFeet > 0;
   if ( chosen && (!tooClose || !canKite) ) {
     const pick = tooClose ? (selectAttack(b, target, {meleeOnly: true}) ?? chosen) : chosen;
-    debug("decision: attack", pick.id, "→", target.actor.name, tooClose ? "(crowded, cannot kite)" : "");
-    return {type: "attack", actionId: pick.id, label: pick.name ?? pick.id, target};
+    const kill = killAssessment(target, b.attackPool, b.ap);
+    const killShot = (kill.potential > 0) && (kill.potential >= kill.remaining);
+    candidates.push({id: killShot ? "attack (kill shot)" : "attack", score: S.attack + (killShot ? S.killShot : 0),
+      plan: {type: "attack", actionId: pick.id, label: pick.name ?? pick.id, target}});
+  }
+
+  if ( candidates.length ) {
+    candidates.sort((a, c) => c.score - a.score);
+    debug("decision: behaviors", candidates.map(c => `${c.id}=${c.score.toFixed(1)}`).join(", "),
+      "→", candidates[0].id, candidates[0].plan.target?.actor?.name ?? "");
+    return candidates[0].plan;
   }
 
   // 5.5 Verticality: the target lives on another LEVEL and nothing in the pool can
@@ -229,6 +248,7 @@ export function decide(actor, snap, ctx) {
     // no floor change to hunt — the elevation-aware approach below closes the
     // gap instead of defending.
     let bandsPutTargetOnOurLevel = false;
+    const candidates = [];
     for ( const t of compat.levelTransitions() ) {
       // A fixed level list must include the target's level when the target names
       // one; an empty list serves every level (compat.levelTransitions) and is
@@ -253,7 +273,27 @@ export function decide(actor, snap, ctx) {
       }
       if ( !resolved || (resolved === selfLevelId) ) continue;
       const d = Math.hypot(t.x - selfCenter.x, t.y - selfCenter.y);
-      if ( d < bestDist ) { bestDist = d; transition = t; destinationLevelId = resolved; }
+      candidates.push({t, resolved, d});
+    }
+    // Walking distance, not crow-flies (#15): a stairwell just behind a wall can
+    // be far longer to reach than one farther away in the open. BFS path length
+    // ranks the candidates; unreachable ones fall behind every reachable one, and
+    // when no path resolves at all the straight-line order stands.
+    if ( candidates.length > 1 ) {
+      const size = compat.gridInfo().size;
+      for ( const c of candidates ) {
+        try { c.path = pathCells(b.snap.selfCell, pointToCell({x: c.t.x, y: c.t.y}, size), b.snap.self); }
+        catch { c.path = null; }
+      }
+    }
+    const anyPath = candidates.some(c => Number.isFinite(c.path));
+    candidates.sort((a, c) => anyPath
+      ? ((Number.isFinite(a.path) ? a.path : Infinity) - (Number.isFinite(c.path) ? c.path : Infinity)) || (a.d - c.d)
+      : (a.d - c.d));
+    if ( candidates[0] ) {
+      transition = candidates[0].t;
+      destinationLevelId = candidates[0].resolved;
+      bestDist = candidates[0].d;
     }
     if ( transition && destinationLevelId && (destinationLevelId !== selfLevelId) ) {
       debug("decision: move (seek level transition →", transition.name, ")");
@@ -693,7 +733,12 @@ function supportPlan(b) {
      .sort((a, b2) => a.healthPct - b2.healthPct)[0];
     if ( wounded ) {
       debug("decision: support heal →", wounded.actor?.name ?? "self", `(${Math.round(wounded.healthPct * 100)}%)`);
-      return {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded};
+      // Urgency scales the heal's score: a scratch heal ranks just above
+      // buffing, a near-dead ally outranks even a kill shot (#12)
+      const T = TUNING.support.healThreshold;
+      const urgency = Math.min(Math.max((T - wounded.healthPct) / T, 0), 1);
+      return {id: "heal", score: TUNING.behavior.heal + (TUNING.behavior.healUrgency * urgency),
+        plan: {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded}};
     }
   }
 
@@ -710,7 +755,8 @@ function supportPlan(b) {
       debug("decision: support buff", buff.id);
       // Marked as spent by the engine only after the cast actually succeeds —
       // marking it here burned the buff for the whole fight on a rejected cast
-      return {type: "attack", actionId: buff.id, label: buff.name ?? buff.id, target: null};
+      return {id: "buff", score: TUNING.behavior.buff,
+        plan: {type: "attack", actionId: buff.id, label: buff.name ?? buff.id, target: null}};
     }
   }
   return null;

@@ -66,6 +66,7 @@ export const TUNING = {
     commitSettleMs: 450,  // wait for Foundry's async doc commit after a partial/blocked move
     walkPacePerFoot: 50,  // extra ms per foot moved
     walkPaceMax: 2500,
+    flankBiasCells: 2.5,  // max detour (cells) an approach accepts to stand directly across from an engaged ally (#13)
     // Watchdog raced against TokenDocument#move in compat.moveTokenTo: a workflow
     // wedged at a region checkpoint never resolves (v14 pauses it there), so past
     // this budget the move counts as blocked and the turn ends instead of hanging
@@ -89,6 +90,17 @@ export const TUNING = {
     crossLevelPenalty: 30,     // target-scoring penalty for an enemy on another level
     transitionArriveCells: 1.5, // how close to a level transition counts as "standing in it"
     meleeVerticalLimit: 4      // ft — beyond this, melee profiles deprioritize the target
+  },
+
+  /* Competing behaviors (#12) — decide() picks the highest-scoring proposal */
+  behavior: {
+    heal: 66,             // + healUrgency × urgency (0 at the heal threshold, 1 at 0 health): always above buff/attack
+    healUrgency: 40,
+    buff: 65,             // self-buff when hurt or engaged (above a plain attack)
+    withdraw: 75,         // tactical withdrawal (above a plain attack, below a kill shot)
+    stand: 70,            // stand up from prone (above a plain attack, below a kill shot)
+    attack: 60,
+    killShot: 30          // added when expected turn damage covers the target's remaining health
   },
 
   /* Tactical withdrawal (#10) */

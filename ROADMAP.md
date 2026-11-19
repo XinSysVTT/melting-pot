@@ -190,6 +190,15 @@ The first three are the ones players feel at the table:
 - Drop a persistent area spell (or a hazard region) between an automated combatant and its target → the approach path bends around the zone; when the spell's effect expires, the zone is walked through again.
 
 
+## AI behavior pass (GitHub issues #1–#15)
+
+Tracked as GitHub issues and shipped on `ai-behavior-batch-1` in four batches, each with regression tests (`tests/ai-behavior-batch{1..4}.test.mjs`):
+
+- **Batch 1 — fixes (#1–#5):** kite plans were swallowed as "in-standoff" so artillery never backed away (and then defended with a valid attack in hand); skirmisher strike-and-fade no longer depends on restraint-only `escape`, retreats instead of re-engaging, and ends movement after fading; region spells skip blasts that would catch allies; heals only target allies in reach; the fallen no longer count toward outnumbering.
+- **Batch 2 — smarter choices (#6–#8):** `evaluation.js` models Crucible's attack math (3d8 + bonuses > defense; overflow × multiplier + base − resistance; spells test `usage.defenseType`); attacks are chosen as the opening move of the best expected-damage AP sequence; targeting adds a kill bonus and a threat score (best hit, damage dealt, healer role).
+- **Batch 3 — morale & group play (#9–#11, #14):** positive morale events, leader death and leader aura, healing steadies, cornered routers fight back; tactical withdrawal toward a healer / behind the line; "AI Variety" setting (softmax among near-best targets, damped by intellect); guardian bodyguarding, coordinated finishes, synchronized charges.
+- **Batch 4 — architecture & movement (#12, #13, #15):** `decide()` resolves support / withdrawal / stand / attack as competing scored behaviors (`TUNING.behavior`); melee approaches prefer cells across from engaged allies; level transitions are ranked by BFS walking distance.
+
 ## Review fixes (0.8.x)
 
 An external code review (post-0.8.0) found and this release fixed: a ReferenceError in the turn loop ('getMemory(combat)' referencing an out-of-scope binding — regressed in the 0.8.0 refactor and missed because engine.js has no unit coverage), a NaN morale path that persisted corrupted flags, duplicate setting registration, a destructive shared attribution baseline that starved grudge/debrief tracking, the lethal-blow guard checking the attack roll instead of the resolved damage record, token x/y treated as center when it is the top-left corner (verified live), and several smaller items. The attribution pipeline is now a single dispatcher with registered consumers.
