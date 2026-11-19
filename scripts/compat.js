@@ -218,6 +218,42 @@ export function defenseTotal(actor, type) {
   return actor?.defenses?.[type]?.total ?? null;
 }
 
+/**
+ * Canonical per-combatant key (#16). Unlinked tokens dragged from the same
+ * world NPC share `actor.id`; only `actor.uuid` (or the synthetic token's id)
+ * distinguishes them. Falls back to `actor.id` when neither is present.
+ */
+export function actorKey(actor) {
+  return actor?.uuid ?? actor?.token?.id ?? actor?.id ?? null;
+}
+
+/**
+ * Total damage the actor can absorb before dropping (#19). Standard actors
+ * drop at 0 health; reserve-pool actors (heroes, Important adversaries) absorb
+ * damage in health first and then overflow into wounds until `wounds.value === wounds.max`.
+ * Returns null when the actor exposes no usable pool.
+ */
+export function remainingVitality(actor) {
+  const res = actor?.resources ?? actor?.system?.resources;
+  if ( !res ) return null;
+  if ( actor?.system?.usesReserveResources === true ) {
+    const healthLeft = ((res.health?.max ?? 0) > 0) ? Math.max(res.health.value ?? 0, 0) : 0;
+    const woundsRoom = ((res.wounds?.max ?? 0) > 0) ? Math.max(res.wounds.max - (res.wounds.value ?? 0), 0) : Infinity;
+    return healthLeft + woundsRoom;
+  }
+  const hp = res.health?.value;
+  return Number.isFinite(hp) ? Math.max(hp, 0) : null;
+}
+
+/**
+ * Engagement reach in feet (#18). Crucible's `actor.system.movement.engagement`
+ * is flanking capacity (number of enemies before flanked), NOT a distance —
+ * engagement is 1 grid unit edge-to-edge (`CrucibleTokenObject#getEngagementRectangle(1)`).
+ */
+export function engagementReachFeet() {
+  return Math.max(gridInfo().distance, 1);
+}
+
 /* -------------------------------------------- */
 /*  Tokens, dispositions, distances             */
 /* -------------------------------------------- */
@@ -346,7 +382,10 @@ export function moveBlocked(tokenDocument, pointA, pointB) {
 function sceneActors() {
   const seen = new Set();
   const out = [];
-  const push = (a) => { if ( a && !seen.has(a.id) ) { seen.add(a.id); out.push(a); } };
+  const push = (a) => {
+    const k = actorKey(a);
+    if ( a && k && !seen.has(k) ) { seen.add(k); out.push(a); }
+  };
   for ( const c of game.combat?.combatants ?? [] ) push(c.actor);
   for ( const p of canvas.tokens?.placeables ?? [] ) push(p.document?.actor ?? p.actor);
   return out;

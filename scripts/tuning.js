@@ -49,6 +49,7 @@ export const TUNING = {
     socialPenaltyCapFeet: 20, // total social tax never exceeds this many equivalent feet, however many allies pile on (≈ a 20 ft chase at the guardian's 0.4 score/ft — 8 score points, deliberately well under the 20 points a real 50 ft chase costs, so distance keeps the louder voice)
     meleeBandFeet: 10,    // "within melee band": engagement radius (5 ft) + typical melee reach (5 ft)
     blindTargetPenalty: 30, // target behind a sight-blocking wall (no clear shot)
+    immunePenalty: 100,   // every attack in the pool deals 0 expected damage to this target (#21)
     // Kill / threat awareness (#8)
     killBonus: 20,        // expected turn damage covers the target's remaining health (partial bonus below that)
     killPartialScale: 0.25, // partial kill bonus = killBonus × this × (expected / remaining) — chip damage is mostly finishWeight's job

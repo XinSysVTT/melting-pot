@@ -157,7 +157,7 @@ export function decide(actor, snap, ctx) {
     preferRanged: b.profile.prefersRanged,
     selfToken: snap.selfToken,
     memory: b.memory,
-    actorId: b.actor.id,
+    actorId: compat.actorKey(b.actor),
     attackPool: b.attackPool,
     ap: b.ap,
     allies: b.allies,
@@ -281,9 +281,23 @@ export function decide(actor, snap, ctx) {
     // when no path resolves at all the straight-line order stands.
     if ( candidates.length > 1 ) {
       const size = compat.gridInfo().size;
+      // Memoize transition path lengths per (selfCell, transition) within the round (#24)
+      const round = game.combat?.round ?? 0;
+      const cache = b.memory
+        ? (b.memory._transitionPaths?.round === round
+          ? b.memory._transitionPaths.map
+          : (b.memory._transitionPaths = {round, map: new Map()}).map)
+        : null;
+      const cellTag = `${b.snap.selfLevelId ?? ""}:${b.snap.selfCell?.col ?? 0},${b.snap.selfCell?.row ?? 0}`;
       for ( const c of candidates ) {
-        try { c.path = pathCells(b.snap.selfCell, pointToCell({x: c.t.x, y: c.t.y}, size), b.snap.self); }
-        catch { c.path = null; }
+        const key = `${compat.actorKey(b.actor)}:${cellTag}:${c.t.x},${c.t.y}`;
+        if ( cache?.has(key) ) {
+          c.path = cache.get(key);
+        } else {
+          try { c.path = pathCells(b.snap.selfCell, pointToCell({x: c.t.x, y: c.t.y}, size), b.snap.self); }
+          catch { c.path = null; }
+          cache?.set(key, c.path);
+        }
       }
     }
     const anyPath = candidates.some(c => Number.isFinite(c.path));
@@ -337,14 +351,19 @@ export function decide(actor, snap, ctx) {
   // 6. Reposition: approach, or kite away when an enemy is inside half the standoff.
   //    Wavering combatants refuse to advance; an exposed one holds its ground rather
   //    than pressing in while it is easier to hit (retreat bias).
-  const advancing = !wavering && !b.exposed && !holdForHealer;
+  const immuneTarget = b.attackPool.length > 0 && b.attackPool.every(a => {
+    const ev = evaluation.expectedDamage(a, target.actor);
+    return ev && (ev.expected <= 0);
+  });
+  const advancing = !wavering && !b.exposed && !holdForHealer && !immuneTarget;
   if ( b.budgetFeet > 0 && (tooClose || advancing) ) {
     // Synchronized charge (#14): a melee charger that cannot reach this turn and
     // would arrive far ahead of its lagging allies waits for them once, instead
     // of feeding itself in piecemeal
     if ( !tooClose && chargeHold(b, target) ) {
       debug("decision: holding the charge for lagging allies");
-      return fillerPlan(b); // defend while waiting (or end the turn)
+      const hold = fillerPlan(b);
+      return hold ? {...hold, chargeHold: true} : null; // defend while waiting (or end the turn)
     }
     debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${b.budgetFeet}ft)`);
     // Approach moves also adjust elevation toward the target — a hovering drake
@@ -423,18 +442,20 @@ function pursuitPlan(b, focusTokenId) {
   const round = game.combat?.round ?? 0;
 
   const candidates = [];
+  const selfKey = compat.actorKey(b.actor);
   for ( const entry of b.hidden ) {
-    const seen = memory.lastKnown.get(entry.actor.id);
+    const entryKey = compat.actorKey(entry.actor);
+    const seen = memory.lastKnown.get(entryKey);
     if ( !seen ) continue; // never seen — nothing to hunt on
     const age = round - seen.round;
     if ( age >= TUNING.hidden.maxAgeRounds ) {
-      memory.lastKnown.delete(entry.actor.id); // stale — the trail has gone cold
+      memory.lastKnown.delete(entryKey); // stale — the trail has gone cold
       continue;
     }
     const focused = !!focusTokenId && (entry.tokenDocument?.id === focusTokenId);
     if ( (entry.disposition !== CONST.TOKEN_DISPOSITIONS.HOSTILE) && !focused ) continue;
     // An ally's report needs the awareness to have overheard it; own sightings are free
-    if ( (seen.witness !== b.actor.id) && !focused ) {
+    if ( (seen.witness !== selfKey) && !focused ) {
       const passive = compat.awarenessPassive(b.actor);
       if ( (passive != null) && (passive < TUNING.hidden.shareAwarenessMin) ) continue;
     }
@@ -528,8 +549,8 @@ function chargeHold(b, target) {
   const G = TUNING.group;
   if ( b.isBoss || b.profile.prefersRanged || !target.tokenDocument || !b.memory ) return false;
   if ( target.distanceFeet <= b.budgetFeet + meleeRangeFeet() ) return false; // can strike this turn
-  b.memory.chargeHolds ??= new Map();
-  if ( (b.memory.chargeHolds.get(b.actor.id) ?? 0) >= G.maxChargeHolds ) return false;
+  const key = compat.actorKey(b.actor);
+  if ( (b.memory.chargeHolds?.get(key) ?? 0) >= G.maxChargeHolds ) return false;
   const distTo = (a) => {
     try { return compat.distanceFeet(a.tokenDocument, target.tokenDocument); } catch { return null; }
   };
@@ -538,7 +559,9 @@ function chargeHold(b, target) {
   const dists = allies.map(distTo).filter(Number.isFinite);
   if ( dists.some(d => d <= TUNING.targeting.meleeBandFeet) ) return false; // someone is already in the fight
   if ( !dists.some(d => d >= target.distanceFeet + G.chargeLeadFeet) ) return false; // nobody lagging
-  b.memory.chargeHolds.set(b.actor.id, (b.memory.chargeHolds.get(b.actor.id) ?? 0) + 1);
+  // Do NOT mutate chargeHolds here (#23): the engine records it only after the
+  // defend filler succeeds (just like buffsUsed), so a rejected defend does not
+  // burn the hold and trigger a charge on the very same turn.
   return true;
 }
 
@@ -598,22 +621,38 @@ function selectAttack(b, target, {meleeOnly = false} = {}) {
 
     // AOE discipline: region spells want a cluster — at least two enemies in the
     // effect area, otherwise the focus cost is wasted on a single victim — and
-    // must not catch allies in the blast (friendly fire)
+    // must not catch allies in the blast (friendly fire).
+    // Caster-centered shapes (pulse/aura) measure around self (#20); target-centered
+    // blasts measure around target and also check if self would be caught in it.
     if ( compat.spellKind(action) === "region" ) {
       const radius = Number.isFinite(action.target?.size) ? action.target.size : TUNING.support.aoeDefaultRadius;
-      const near = countWithin(b.enemies, target, radius);
+      const tType = action.target?.type;
+      const casterCentered = (tType === "pulse") || (tType === "aura");
+      const origin = casterCentered ? {tokenDocument: b.snap.self, distanceFeet: 0} : target;
+      const near = countWithin(b.enemies, origin, radius);
       if ( near < TUNING.support.aoeMinCluster ) continue;
-      const friendly = countWithin(b.allies.filter(a => !a.incapacitated), target, radius);
+      let friendly = countWithin(b.allies.filter(a => !a.incapacitated), origin, radius);
+      // Only target-centered blasts (not caster-originated cones/fans/rays) can hit self
+      if ( (tType === "blast") && (targetRange <= radius) ) friendly += 1;
       if ( friendly > TUNING.support.aoeMaxAllyHits ) {
         debug("decision: AOE", action.id, `skipped — ${friendly} ally(s) in the blast`);
         continue;
       }
     }
 
+    // Zero-EV skip (#21): when Crucible's attack math is computable and shows the
+    // attack cannot deal any damage (invulnerable target, or resistance >= max roll),
+    // skip it rather than burning AP swinging for 0.
+    const ev = evaluation.expectedDamage(action, target.actor);
+    if ( ev && (ev.expected <= 0) ) {
+      debug("decision: attack", action.id, "skipped — 0 expected damage against", target.actor.name);
+      continue;
+    }
+
     let fit = (isMelee && (targetRange <= melee)) ? 2 : isRanged ? 2 : 1;
     if ( b.isBoss && ((action.cost?.heroism ?? 0) > 0) ) fit += 2; // spend Heroism while it lasts
     const damage = estimateDamage(action);
-    ranked.push({action, fit, damage: damage ?? -1, cost: compat.actionCost(action).action});
+    ranked.push({action, fit, damage: damage ?? -1, cost: compat.actionCost(action).action, ev});
   }
   ranked.sort((a, b2) => (b2.fit - a.fit) || (b2.damage - a.damage) || (b2.cost - a.cost));
   debug("decision: attack ranked", ranked.map(r => `${r.action.id}(${r.fit}/${r.damage})`).join(", "));
@@ -626,19 +665,17 @@ function selectAttack(b, target, {meleeOnly = false} = {}) {
   // and a damage type the target resists falls behind one it does not. Any
   // unknown keeps the legacy fit/damage/cost order rather than ranking on guesses.
   const tier = ranked.filter(r => r.fit === ranked[0].fit);
-  const evOf = (r) => evaluation.expectedDamage(r.action, target.actor);
-  const tierEV = tier.map(r => ({r, ev: evOf(r)}));
-  if ( tierEV.every(t => t.ev) ) {
+  if ( tier.every(r => r.ev) ) {
     const repeatable = ranked
       .filter(r => !evaluation.scarce(r.action))
-      .map(r => ({cost: r.cost, value: evOf(r)?.expected ?? 0}));
-    const first = tierEV.map((t, i) => ({key: i, cost: t.r.cost, value: t.ev.expected}));
+      .map(r => ({cost: r.cost, value: r.ev?.expected ?? 0}));
+    const first = tier.map((r, i) => ({key: i, cost: r.cost, value: r.ev.expected}));
     const best = evaluation.planFirstAction(first, repeatable, b.ap);
     if ( best ) {
-      const pick = tierEV[best.key];
-      debug("decision: EV plan", pick.r.action.id,
+      const pick = tier[best.key];
+      debug("decision: EV plan", pick.action.id,
         `(pHit ${Math.round(pick.ev.pHit * 100)}%, ev ${pick.ev.expected.toFixed(1)}, turn ${best.total.toFixed(1)})`);
-      return pick.r.action;
+      return pick.action;
     }
   }
   return ranked[0].action;
@@ -742,9 +779,10 @@ function supportPlan(b) {
     }
   }
 
+  const selfKey = compat.actorKey(b.actor);
   const buffSpells = b.spells.filter(s => {
     if ( compat.spellKind(s) !== "buff" ) return false;
-    if ( b.memory?.buffsUsed?.has(`${b.actor.id}:${s.id}`) ) return false;
+    if ( b.memory?.buffsUsed?.has(`${selfKey}:${s.id}`) ) return false;
     return !b.rejected.has(s.id) && compat.isAffordable(s, b.actor);
   });
   if ( buffSpells.length ) {

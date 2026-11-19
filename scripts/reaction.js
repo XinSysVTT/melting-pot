@@ -13,6 +13,7 @@
 import {MODULE_ID, getSetting, SETTINGS} from "./settings.js";
 import * as compat from "./compat.js";
 import {isOptedIn} from "./config.js";
+import {tokenCenter} from "./utils.js";
 import {debug} from "./logger.js";
 
 /** tokenId → {x, y} of the last observed position. */
@@ -34,35 +35,44 @@ export function registerReactionHooks() {
     if ( combat?.started !== true ) return;
     for ( const c of combat.combatants ) {
       const t = c.token;
-      if ( t && !lastPositions.has(t.id) ) lastPositions.set(t.id, {x: t.x, y: t.y});
+      if ( t && !lastPositions.has(t.id) ) {
+        const cPos = tokenCenter(t);
+        lastPositions.set(t.id, {x: t.x, y: t.y, cx: cPos.x, cy: cPos.y});
+      }
     }
   });
   Hooks.on("deleteToken", (doc) => lastPositions.delete(doc.id));
   Hooks.on("deleteCombat", () => lastPositions.clear());
 }
 
-function engagementReachFeet(actor) {
-  const reach = actor?.system?.movement?.engagement;
-  return Number.isFinite(reach) ? Math.max(reach, 1) : 5;
+/** Center pixel point for a token document at top-left (x, y). */
+function centerAt(doc, x, y) {
+  const size = compat.gridInfo().size;
+  const halfW = ((doc?.width ?? 1) * size) / 2;
+  const halfH = ((doc?.height ?? doc?.width ?? 1) * size) / 2;
+  return {x: x + halfW, y: y + halfH};
 }
 
 async function _onTokenMoved(doc, change) {
   if ( !getSetting(SETTINGS.ENABLE) || !game.user.isGM ) return;
-  // Track positions from the change deltas — the live document may already reflect
-  // later updates by the time this handler runs
+  // Track both top-left (for race-safe partial change deltas) and center (for
+  // distanceFeetFromPoint against watcherDoc.center) (#18).
   const previous = lastPositions.get(doc.id);
-  const next = {
-    x: Number.isFinite(change?.x) ? change.x : (previous?.x ?? doc.x),
-    y: Number.isFinite(change?.y) ? change.y : (previous?.y ?? doc.y)
-  };
+  const nextX = Number.isFinite(change?.x) ? change.x : (previous?.x ?? doc.x);
+  const nextY = Number.isFinite(change?.y) ? change.y : (previous?.y ?? doc.y);
+  const nextCenter = Number.isFinite(nextX) && Number.isFinite(nextY)
+    ? centerAt(doc, nextX, nextY)
+    : tokenCenter(doc);
+  const next = {x: nextX, y: nextY, cx: nextCenter.x, cy: nextCenter.y};
   lastPositions.set(doc.id, next);
   if ( game.combat?.started !== true ) return;
-  debug(`movement: ${doc.name ?? doc.id} (${previous?.x},${previous?.y}) → (${next.x},${next.y})`);
-  if ( !previous || ((previous.x === next.x) && (previous.y === next.y)) ) return;
+  debug(`movement: ${doc.name ?? doc.id} (${previous?.cx},${previous?.cy}) → (${next.cx},${next.cy})`);
+  if ( !previous || ((previous.cx === next.cx) && (previous.cy === next.cy)) ) return;
 
   const mover = doc.actor;
   if ( !mover || compat.isDead(mover) ) return;
 
+  const reach = compat.engagementReachFeet();
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const watcherDoc = placeable.document ?? placeable;
     if ( watcherDoc.id === doc.id ) continue;
@@ -71,9 +81,13 @@ async function _onTokenMoved(doc, change) {
     if ( compat.isDead(watcher) || compat.isIncapacitated(watcher) ) continue;
     if ( compat.dispositionTowards(watcher, mover) !== CONST.TOKEN_DISPOSITIONS.HOSTILE ) continue;
 
-    const reach = engagementReachFeet(watcher);
-    const wasEngaged = compat.distanceFeetFromPoint(watcherDoc, previous) <= reach;
-    const isEngaged = compat.distanceFeetFromPoint(watcherDoc, next) <= reach;
+    // Edge-to-edge distance against 1 grid unit engagement reach (#18)
+    const prevPoint = {x: previous.cx, y: previous.cy};
+    const nextPoint = {x: next.cx, y: next.cy};
+    const prevEdge = compat.edgeDistanceFeet(compat.distanceFeetFromPoint(watcherDoc, prevPoint), watcherDoc, doc);
+    const nextEdge = compat.edgeDistanceFeet(compat.distanceFeetFromPoint(watcherDoc, nextPoint), watcherDoc, doc);
+    const wasEngaged = prevEdge <= reach;
+    const isEngaged = nextEdge <= reach;
     if ( !wasEngaged || isEngaged ) continue;
 
     await _attemptReactiveStrike(watcher, watcherDoc, mover);
@@ -86,7 +100,7 @@ async function _onTokenMoved(doc, change) {
  * reacted) — a rejection here is logged and harmless.
  */
 async function _attemptReactiveStrike(watcher, watcherDoc, mover) {
-  const lockKey = `${watcher.id}:${mover.id}`;
+  const lockKey = `${compat.actorKey(watcher)}:${compat.actorKey(mover)}`;
   if ( _strikeLocks.has(lockKey) ) return;
   _strikeLocks.add(lockKey);
   try {

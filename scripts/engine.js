@@ -563,6 +563,12 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         rejected.add(plan.actionId);
         continue; // try the next filler / end the turn
       }
+      // Record synchronized charge hold only once the defend filler succeeds (#23)
+      if ( plan.chargeHold && memory ) {
+        const key = compat.actorKey(actor);
+        memory.chargeHolds ??= new Map();
+        memory.chargeHolds.set(key, (memory.chargeHolds.get(key) ?? 0) + 1);
+      }
       if ( ((tokenDocument.hidden === true) || (combatant?.hidden === true))
         && !compat.isConcealed(actor) ) {
         await compat.revealToken(tokenDocument, combatant);
@@ -571,8 +577,10 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     } else {
       const before = compat.actionPoints(actor).value;
       if ( plan.target ) {
-        recordTargetChoice(memory, actor.id, plan.target.actor.id);
-        recordLastTarget(memory, actor.id, plan.target.actor.id);
+        const selfKey = compat.actorKey(actor);
+        const targetKey = compat.actorKey(plan.target.actor);
+        recordTargetChoice(memory, selfKey, targetKey);
+        recordLastTarget(memory, selfKey, targetKey);
         lastTargetName = plan.target.actor.name;
       }
       announce(tokenDocument, plan.target ? `${plan.label ?? plan.actionId} → ${plan.target.actor.name}!` : (plan.label ?? plan.actionId));
@@ -590,7 +598,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         await compat.revealToken(tokenDocument, combatant);
       }
       // A self-buff counts as spent only once it actually went through
-      if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${actor.id}:${plan.actionId}`);
+      if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${compat.actorKey(actor)}:${plan.actionId}`);
       // One search per turn at a last-known position — then the filler defends
       if ( plan.actionId === "search" ) searchedThisTurn = true;
       // Skirmisher strike-and-fade: hit, then step out of engagement before the
@@ -600,10 +608,13 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
       // fade is charged against the movement budget actually left this turn.
       if ( (b0?.profile?.id === "skirmisher") && plan.target && (budgetFeet > 0) ) {
         const targetToken = plan.target.tokenDocument ?? compat.getToken(plan.target.actor);
-        const engagementFt = actor.system?.movement?.engagement ?? 5;
-        const stillEngaged = targetToken
-          ? (compat.distanceFeet(tokenDocument, targetToken?.document ?? targetToken) <= engagementFt)
-          : false;
+        const targetDoc = targetToken?.document ?? targetToken;
+        // Crucible engagement is 1 grid unit edge-to-edge, NOT movement.engagement (#18)
+        const engagementFt = compat.engagementReachFeet();
+        const edgeDist = targetDoc
+          ? compat.edgeDistanceFeet(compat.distanceFeet(tokenDocument, targetDoc), tokenDocument, targetDoc)
+          : Infinity;
+        const stillEngaged = edgeDist <= engagementFt;
         if ( stillEngaged ) {
           announce(tokenDocument, "Strike and fade!");
           // prefersRanged routes moveTowards to the standoff (retreat) goal; the
@@ -614,7 +625,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
             target: plan.target,
             profile: {...b0.profile, standoffPct: 0.8, prefersRanged: true},
             reason: "kite",
-            desiredRange: engagementFt * 2
+            desiredRange: Math.max(engagementFt * 2, 5)
           }, budgetFeet);
           verticalMoved += Number(step?.verticalFt ?? 0);
           if ( step?.moved > 0 ) {

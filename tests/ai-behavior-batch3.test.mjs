@@ -247,7 +247,13 @@ describe("#14 group tactics", () => {
     const laggard = friend("Laggard"); const lagTok = makeToken(laggard, {x: 600, y: 1000}); // 70 ft from target
     const snap = makeSnapshot(actor, [makeEnemyEntry(target, {distance: 50, token: targetTok})], {allies: [allyEntry(laggard, lagTok, 20)]});
     const c = ctx(20);
-    assert.equal(decide(actor, snap, c).type, "filler"); // waits
+    const first = decide(actor, snap, c);
+    assert.equal(first.type, "filler"); // waits
+    assert.equal(first.chargeHold, true);
+    // Decision must NOT burn the hold before execution (#23); once recorded by
+    // the engine after a successful defend, the next turn charges.
+    assert.equal(c.memory.chargeHolds, undefined);
+    c.memory.chargeHolds = new Map([[actor.id, 1]]);
     assert.equal(decide(actor, snap, c).type, "move");   // never a standing stalemate
   });
 });

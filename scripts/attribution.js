@@ -72,16 +72,22 @@ function activePool(actor) {
 
 function seedActor(actor) {
   const pool = activePool(actor);
-  if ( pool ) lastHealth.set(actor.id, {value: pool.value ?? 0, max: pool.max ?? 0});
+  const key = compat.actorKey(actor);
+  if ( pool && key ) lastHealth.set(key, {value: pool.value ?? 0, max: pool.max ?? 0});
 }
 
 /** Compare the pool's current value against the baseline; returns the signed
- *  change (negative = loss, positive = gain; 0 without a baseline). */
+ *  change (negative = loss/damage, positive = gain/healing; 0 without a baseline).
+ *  Crucible reserve-pool actors count `wounds.value` UP from 0 toward `max` as
+ *  they take damage (actor-base.mjs:257), so wounds deltas are inverted (#17). */
 function takePoolDelta(actor, pool) {
-  const previous = lastHealth.get(actor.id);
-  lastHealth.set(actor.id, {value: pool?.value ?? 0, max: pool?.max ?? 0});
+  const key = compat.actorKey(actor);
+  if ( !key ) return 0;
+  const previous = lastHealth.get(key);
+  lastHealth.set(key, {value: pool?.value ?? 0, max: pool?.max ?? 0});
   if ( !previous ) return 0;
-  return (pool?.value ?? 0) - previous.value;
+  const raw = (pool?.value ?? 0) - previous.value;
+  return (pool === actor.resources?.wounds) ? -raw : raw;
 }
 
 /** The speaker of the most recent Crucible action message who is hostile to the victim. */
@@ -91,8 +97,10 @@ export function recentHostileAttacker(victim) {
     const timestamp = message.timestamp ?? message?._source?.timestamp ?? 0;
     if ( timestamp < cutoff ) break;
     if ( !message.flags?.crucible?.action ) continue;
+    const tokenId = message.speaker?.token;
+    const tokenActor = tokenId ? (canvas?.tokens?.placeables ?? []).find(p => (p.document?.id ?? p.id) === tokenId)?.actor : null;
     const attackerId = message.speaker?.actor;
-    const attacker = attackerId ? game.actors.get(attackerId) : null;
+    const attacker = tokenActor ?? (attackerId ? game.actors.get(attackerId) : null);
     if ( !attacker || (attacker === victim) ) continue;
     if ( compat.isHostileTowards(attacker, victim) ) return attacker;
   }

@@ -130,10 +130,11 @@ async function forEachOptedIn(subject, disposition, fn) {
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
     const other = doc.actor;
-    if ( !other || (other === subject) || seen.has(other.id) || !isOptedInListener(other) ) continue;
+    const key = compat.actorKey(other);
+    if ( !other || (other === subject) || !key || seen.has(key) || !isOptedInListener(other) ) continue;
     if ( compat.isDead(other) || compat.isIncapacitated(other) ) continue;
     if ( compat.dispositionTowards(other, subject) !== disposition ) continue;
-    seen.add(other.id);
+    seen.add(key);
     await fn(other, doc);
   }
 }
@@ -146,7 +147,7 @@ export function registerMoraleHooks() {
   // Damage → nerve loss is dispatched by attribution.js; the attacker is
   // remembered so a later death can credit the killer (#9)
   onPoolLoss((actor, lost, attacker) => {
-    if ( attacker ) lastAttacker.set(actor.id, attacker.id);
+    if ( attacker ) lastAttacker.set(compat.actorKey(actor), compat.actorKey(attacker));
     return _trackDamage(actor, lost);
   });
   // Being healed steadies the nerve (#9)
@@ -185,7 +186,8 @@ async function _trackDamage(actor, lost) {
  *  The same death heartens the other side, the killer most of all. */
 async function _trackDeath(actor) {
   if ( !compat.isDead(actor) ) return;
-  const key = `dead:${actor.id}:${game.combat?.id}`;
+  const actorKey = compat.actorKey(actor);
+  const key = `dead:${actorKey}:${game.combat?.id}`;
   if ( lastRoundApplied.get(key) ) return; // announce once
   lastRoundApplied.set(key, true);
   const D = CONST.TOKEN_DISPOSITIONS;
@@ -193,9 +195,9 @@ async function _trackDeath(actor) {
   const penalty = leader ? TUNING.morale.leaderDeathPenalty : TUNING.morale.allyDeathPenalty;
   await forEachOptedIn(actor, D.FRIENDLY, (other) =>
     adjust(other, -penalty, `${leader ? "leader" : "ally"} ${actor.name} died`));
-  const killerId = lastAttacker.get(actor.id) ?? null;
+  const killerId = lastAttacker.get(actorKey) ?? null;
   await forEachOptedIn(actor, D.HOSTILE, (other) => {
-    const killer = other.id === killerId;
+    const killer = compat.actorKey(other) === killerId;
     const boost = TUNING.morale.enemyDeathBoost + (killer ? TUNING.morale.killBoost : 0);
     return adjust(other, +boost, killer ? `killed ${actor.name}` : `enemy ${actor.name} fell`);
   });
@@ -218,7 +220,7 @@ async function _perRoundAdjustments(combat) {
   for ( const combatant of combat.combatants ) {
     const actor = combatant.actor;
     if ( !actor || !isOptedInListener(actor) || compat.isDead(actor) ) continue;
-    const key = `${actor.id}:${combat.round}`;
+    const key = `${compat.actorKey(actor)}:${combat.round}`;
     if ( lastRoundApplied.get(`${key}:adj`) === combat.round ) continue;
     lastRoundApplied.set(`${key}:adj`, combat.round);
 
