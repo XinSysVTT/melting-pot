@@ -64,11 +64,28 @@ export function isLethalBlow(message, target) {
   if ( !actor ) return false;
   const res = actor.resources ?? {};
   const rolls = message.rolls ?? [];
+  const targetKeys = new Set([actor.uuid, actor.id, target?.tokenDocument?.id].filter(Boolean));
+  const rollTarget = (r) => r?.data?.targetUuid ?? r?.data?.targetId ?? r?.data?.target?.uuid ?? r?.data?.target?.id ?? r?.options?.target ?? null;
+  const targetScoped = rolls.some(r => rollTarget(r) != null);
+  const actionFlag = message?.flags?.crucible?.action;
+  const isMultiTargetAoe = !targetScoped && (rolls.length > 1)
+    && (compat.isRegionAction(actionFlag) || ((actionFlag?.targets?.length ?? 0) > 1));
   let damage = 0;
   let sawDamageRecord = false;
   for ( const roll of rolls ) {
     const record = roll?.data?.damage;
-    if ( record && Number.isFinite(record.total) ) {
+    if ( !record || !Number.isFinite(record.total) ) continue;
+    if ( targetScoped ) {
+      const rt = rollTarget(roll);
+      if ( !rt || !targetKeys.has(rt) ) continue;
+      sawDamageRecord = true;
+      damage += record.total;
+    } else if ( isMultiTargetAoe ) {
+      // Multi-target AOE rolls without per-roll target ids: compare the worst
+      // single roll rather than summing every victim's damage onto one target (#27)
+      sawDamageRecord = true;
+      damage = Math.max(damage, record.total);
+    } else {
       sawDamageRecord = true;
       damage += record.total;
     }

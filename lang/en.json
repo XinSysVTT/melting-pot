@@ -74,6 +74,8 @@
       "MeleeOnly": "melee-only loadout",
       "Unarmed": "no equipped weapons",
       "Hybrid": "mixed with melee weapons",
+      "Taxonomy": "role: {name}",
+      "Talent": "talent: {name}",
       "Confidence": {
         "high": "high",
         "medium": "medium",

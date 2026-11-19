@@ -971,6 +971,90 @@ export function sightBlocked(tokenA, tokenB) {
   }
 }
 
+/** Is sight between pixel `origin` and `targetToken` blocked by a wall? (#34) */
+export function sightBlockedFromPoint(tokenDocument, origin, targetToken) {
+  const shooter = tokenDocument?.object ?? tokenDocument;
+  if ( typeof shooter?.checkCollision !== "function" ) return false;
+  const target = targetToken?.center ?? targetToken?.object?.center ?? targetToken;
+  if ( !origin || !target ) return false;
+  try {
+    return shooter.checkCollision(target, { origin, type: "sight", mode: "any" }) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** 2D segment intersection test for door checks. */
+function segmentsIntersect(a, b, c, d) {
+  const ccw = (p, q, r) => (r.y - p.y) * (q.x - p.x) > (q.y - p.y) * (r.x - p.x);
+  return (ccw(a, c, d) !== ccw(b, c, d)) && (ccw(a, b, c) !== ccw(a, b, d));
+}
+
+/**
+ * Find ALL closed, unlocked standard doors intersecting (pointA, pointB) (#34).
+ * Secret doors (door === 2) and locked doors (ds === 2) are never passable.
+ */
+export function closedUnlockedDoorsBetween(pointA, pointB) {
+  if ( !pointA || !pointB ) return [];
+  const walls = canvas?.walls?.placeables ?? canvas?.scene?.walls ?? [];
+  const DOOR = globalThis.CONST?.WALL_DOOR_TYPES?.DOOR ?? 1;
+  const CLOSED = globalThis.CONST?.WALL_DOOR_STATES?.CLOSED ?? 0;
+  const out = [];
+  for ( const w of walls ) {
+    const doc = w?.document ?? w;
+    if ( !doc || (doc.door !== DOOR) || (doc.ds !== CLOSED) ) continue;
+    const coords = doc.c;
+    if ( !Array.isArray(coords) || (coords.length < 4) ) continue;
+    if ( segmentsIntersect(pointA, pointB, {x: coords[0], y: coords[1]}, {x: coords[2], y: coords[3]}) ) {
+      out.push(doc);
+    }
+  }
+  return out;
+}
+
+/**
+ * Does any movement-blocking wall OTHER than an open or closed-unlocked standard
+ * door intersect (pointA, pointB)? Prevents door-aware pathing from clearing a
+ * multi-cell segment that crosses both an unlocked door and a solid/locked wall (#34).
+ */
+export function hasBlockingNonDoorWallBetween(pointA, pointB) {
+  if ( !pointA || !pointB ) return false;
+  const walls = canvas?.walls?.placeables ?? canvas?.scene?.walls ?? [];
+  const DOOR = globalThis.CONST?.WALL_DOOR_TYPES?.DOOR ?? 1;
+  const CLOSED = globalThis.CONST?.WALL_DOOR_STATES?.CLOSED ?? 0;
+  const OPEN = globalThis.CONST?.WALL_DOOR_STATES?.OPEN ?? 1;
+  const MOVE_NONE = globalThis.CONST?.WALL_MOVEMENT_TYPES?.NONE ?? 0;
+  for ( const w of walls ) {
+    const doc = w?.document ?? w;
+    if ( !doc || (doc.move === MOVE_NONE) ) continue;
+    const isPassableDoor = (doc.door === DOOR) && ((doc.ds === CLOSED) || (doc.ds === OPEN));
+    if ( isPassableDoor ) continue;
+    const coords = doc.c;
+    if ( !Array.isArray(coords) || (coords.length < 4) ) continue;
+    if ( segmentsIntersect(pointA, pointB, {x: coords[0], y: coords[1]}, {x: coords[2], y: coords[3]}) ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Single-door convenience wrapper (kept for callers expecting one doc or null). */
+export function closedUnlockedDoorBetween(pointA, pointB) {
+  return closedUnlockedDoorsBetween(pointA, pointB)[0] ?? null;
+}
+
+/** Open a closed door document (#34). */
+export async function openDoor(wallDoc) {
+  if ( !wallDoc?.update ) return false;
+  const OPEN = globalThis.CONST?.WALL_DOOR_STATES?.OPEN ?? 1;
+  try {
+    await wallDoc.update({ds: OPEN});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Change a token's elevation in place (no planar movement) — the vertical-only
  * waypoint of the movement workflow. Used when a horizontal approach is blocked

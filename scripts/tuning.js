@@ -97,7 +97,9 @@ export const TUNING = {
   behavior: {
     heal: 66,             // + healUrgency × urgency (0 at the heal threshold, 1 at 0 health): always above buff/attack
     healUrgency: 40,
+    summon: 68,           // summon allies once per combat (#32): above buff & plain attack, below withdraw/kill shot
     buff: 65,             // self-buff when hurt or engaged (above a plain attack)
+    escape: 72,           // break free when restrained (#33): above stand/attack, below withdraw/kill shot
     withdraw: 75,         // tactical withdrawal (above a plain attack, below a kill shot)
     stand: 70,            // stand up from prone (above a plain attack, below a kill shot)
     attack: 60,

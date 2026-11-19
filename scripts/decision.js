@@ -87,6 +87,7 @@ function buildBehaviorContext(actor, snap, ctx) {
     isBoss: isBossLike(actor),
     prone: compat.hasStatus(actor, "prone"),
     exposed: compat.hasStatus(actor, "exposed"),
+    restrained: compat.hasStatus(actor, "restrained"),
     spells,
     attackPool
   };
@@ -179,6 +180,19 @@ export function decide(actor, snap, ctx) {
 
   const support = supportPlan(b);
   if ( support ) candidates.push(support);
+
+  //    Summon spells (#32): conjure allies once per combat per spell when enabled
+  const summon = summonPlan(b);
+  if ( summon ) candidates.push(summon);
+
+  //    Proactive escape (#33): a restrained combatant tries to break free
+  if ( b.restrained && !b.rejected.has("escape") && compat.canActorUseAction(b.actor, "escape") ) {
+    const esc = compat.actions(b.actor)?.escape;
+    if ( esc && compat.isAffordable(esc, b.actor) ) {
+      candidates.push({id: "escape", score: S.escape,
+        plan: {type: "attack", actionId: "escape", label: esc.name ?? "Escape", target: null}});
+    }
+  }
 
   //    Tactical withdrawal (#10): a steady combatant badly hurt but not broken
   //    falls back toward an allied healer (or behind a better-placed ally) when
@@ -775,7 +789,7 @@ function supportPlan(b) {
       const T = TUNING.support.healThreshold;
       const urgency = Math.min(Math.max((T - wounded.healthPct) / T, 0), 1);
       return {id: "heal", score: TUNING.behavior.heal + (TUNING.behavior.healUrgency * urgency),
-        plan: {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded}};
+        plan: {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded, isHeal: true}};
     }
   }
 
@@ -798,4 +812,22 @@ function supportPlan(b) {
     }
   }
   return null;
+}
+
+/**
+ * Summon casting (#32, M14): cast an affordable summon-classified spell once per
+ * combat when SETTINGS.SUMMONS is enabled and enemies are present.
+ */
+function summonPlan(b) {
+  if ( !b.spells.length || (getSetting(SETTINGS.SUMMONS) === false) ) return null;
+  const selfKey = compat.actorKey(b.actor);
+  const summon = b.spells.find(s =>
+    (compat.spellKind(s) === "summon")
+    && !b.memory?.buffsUsed?.has(`${selfKey}:${s.id}`)
+    && !b.rejected.has(s.id)
+    && compat.isAffordable(s, b.actor));
+  if ( !summon ) return null;
+  debug("decision: summon", summon.id);
+  return {id: "summon", score: TUNING.behavior.summon,
+    plan: {type: "attack", actionId: summon.id, label: summon.name ?? summon.id, target: null, isSummon: true}};
 }

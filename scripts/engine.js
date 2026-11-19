@@ -13,7 +13,7 @@ import {isOptedIn} from "./config.js";
 import {snapshot} from "./perception.js";
 import {decide} from "./decision.js";
 import {executePlan} from "./executor.js";
-import {moveTowards} from "./movement.js";
+import {moveTowards, coverCell} from "./movement.js";
 import {stateFor, DISPOSITIONS} from "./morale.js";
 import {resolveArchetype} from "./archetypes.js";
 import {getMemory, recordTargetChoice, recordLastTarget, noteSightings} from "./memory.js";
@@ -246,12 +246,25 @@ export async function maybeAutomateTurn(combat, source) {
   if ( !Number.isFinite(combat.round) || (combat.turn == null) ) return;
 
   if ( !isOptedIn(actor) ) { _autoSkips = 0; return; } // a live (non-corpse) turn resets the skip streak
-  // Group actors are managed through their member combatants — automating the group
-  // document itself is not supported (yet)
-  if ( actor.type === "group" ) {
-    debug(`${actor.name} is a group actor; group automation is not supported yet.`);
-    return;
-  }
+  // Group actors (#35, M16): expand into living, non-player-controlled members
+  // that have an active token on the scene and do not already have their own
+  // non-defeated combatant entry (avoiding double-acting). An empty group falls
+  // through to the AUTOCYCLE skip-and-advance path so the tracker never stalls.
+  const isGroup = actor.type === "group";
+  const ownCombatantKeys = isGroup
+    ? new Set((combat.combatants ?? [])
+      .filter(c => c && !c.isDefeated && c.actor && (c.actor !== actor))
+      .map(c => compat.actorKey(c.actor)))
+    : null;
+  const hasActivePlayerOwner = (m) => (game.users ?? []).some(u =>
+    u?.active && !u.isGM && (m.testUserPermission?.(u, "OWNER") === true));
+  const groupMemberList = isGroup
+    ? (compat.groupMembers(actor) ?? []).filter(m =>
+      m && !compat.isDead(m) && !compat.isIncapacitated(m)
+      && compat.getTokenDocument(m)
+      && !hasActivePlayerOwner(m)
+      && !ownCombatantKeys.has(compat.actorKey(m)))
+    : null;
 
   // Never take over a combatant while an owning player is actively connected —
   // ownership alone is not enough to skip (absent players' characters can be automated)
@@ -260,7 +273,7 @@ export async function maybeAutomateTurn(combat, source) {
     debug(`${actor.name} has an active player owner; skipping.`);
     return;
   }
-  if ( compat.isIncapacitated(actor) || compat.isDead(actor) ) {
+  if ( (isGroup && !groupMemberList.length) || (!isGroup && (compat.isIncapacitated(actor) || compat.isDead(actor))) ) {
     // A corpse holding the tracker stalls the whole chain — the early return used
     // to dead-end the fight silently. With auto-cycle on, advance past it; the
     // consecutive-skip cap keeps an all-dead tracker from spinning forever.
@@ -301,7 +314,9 @@ export async function maybeAutomateTurn(combat, source) {
       compat.whisperGM(game.i18n.format("NOTIFY.TurnStart", {name: actor.name}));
     }
     abort = makeTurnAbort();
-    turnPromise = runTurn(actor, combatant, combat, abort);
+    turnPromise = isGroup
+      ? runGroupTurn(groupMemberList, combatant, combat, abort)
+      : runTurn(actor, combatant, combat, abort);
   } catch (err) {
     _activeTurns.delete(lock);
     throw err;
@@ -405,6 +420,18 @@ export async function maybeAutomateTurn(combat, source) {
  *                             zombie stops at the next step boundary and skips its
  *                             trace row (the tracker already emitted a timedOut row)
  */
+/** Run each actionable member of a group combatant sequentially under one turn (#35). */
+async function runGroupTurn(members, _combatant, combat, abort) {
+  for ( const member of members ) {
+    if ( abort?.aborted || game.paused ) break;
+    const memberToken = compat.getTokenDocument(member);
+    if ( !memberToken ) continue;
+    // Pass null instead of spreading the group Combatant (spreading strips
+    // Foundry Document prototype methods); runTurn resolves tokenDocument via actor.
+    await runTurn(member, null, combat, abort);
+  }
+}
+
 async function runTurn(actor, combatant, combat = game.combat, abort = null) {
   const tokenDocument = combatant?.token ?? compat.getTokenDocument(actor) ?? null;
   if ( !tokenDocument ) {
@@ -419,7 +446,12 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
   const capturedTurn = combat?.turn ?? null;
 
   newDialogueTurn();
-  if ( !getSetting(SETTINGS.INTENT) ) sayLine(tokenDocument, "engage", 0.5);
+  // Check morale before barking an engage line (#29): routing/wavering
+  // combatants bark their morale line instead of "You're mine!"
+  const openingMorale = stateFor(actor, combat);
+  if ( openingMorale?.disposition === DISPOSITIONS.ROUTING ) sayLine(tokenDocument, "rout", 0.7);
+  else if ( openingMorale?.disposition === DISPOSITIONS.WAVERING ) sayLine(tokenDocument, "waver", 0.5);
+  else if ( !getSetting(SETTINGS.INTENT) ) sayLine(tokenDocument, "engage", 0.5);
 
   let budgetFeet = compat.turnMovementFeet(actor);
   let actionsTaken = 0;
@@ -569,6 +601,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         memory.chargeHolds ??= new Map();
         memory.chargeHolds.set(key, (memory.chargeHolds.get(key) ?? 0) + 1);
       }
+      if ( plan.actionId === "defend" ) sayLine(tokenDocument, "defend", 0.35);
       if ( ((tokenDocument.hidden === true) || (combatant?.hidden === true))
         && !compat.isConcealed(actor) ) {
         await compat.revealToken(tokenDocument, combatant);
@@ -599,6 +632,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
       }
       // A self-buff counts as spent only once it actually went through
       if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${compat.actorKey(actor)}:${plan.actionId}`);
+      if ( plan.isHeal ) sayLine(tokenDocument, "heal", 0.5);
       // One search per turn at a last-known position — then the filler defends
       if ( plan.actionId === "search" ) searchedThisTurn = true;
       // Skirmisher strike-and-fade: hit, then step out of engagement before the
@@ -632,6 +666,38 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
             feetMoved += step.moved;
             // One retreat hop per turn (same rule as kite/flee): with budget
             // left, the next decision step walked straight back into reach
+            budgetFeet = 0;
+            actionsTaken++;
+          }
+        }
+      }
+      // Post-attack cover (#34): artillery with remaining movement after its
+      // final hostile attack steps behind a nearby sight-blocking wall if one exists
+      if ( (b0?.profile?.id === "artillery") && plan.target && !plan.isHeal && !plan.isSummon
+        && compat.isHostileTowards(actor, plan.target.actor) && !compat.isDead(plan.target.actor)
+        && (budgetFeet > 0) && (compat.actionPoints(actor).value <= 0) ) {
+        const threatDoc = plan.target.tokenDocument ?? compat.getTokenDocument(plan.target.actor);
+        const threats = compat.regionThreats();
+        const avoid = threats.length
+          ? (cell) => compat.pointInRegionThreats(threats, {
+            x: (cell.col + 0.5) * compat.gridInfo().size,
+            y: (cell.row + 0.5) * compat.gridInfo().size
+          })
+          : null;
+        const cover = threatDoc ? coverCell(snap.selfCell, threatDoc, tokenDocument, budgetFeet, avoid) : null;
+        if ( cover ) {
+          announce(tokenDocument, "Taking cover!");
+          const step = await moveTowards(snap, {
+            type: "move",
+            target: plan.target,
+            profile: b0.profile,
+            reason: "cover",
+            desiredRange: 0,
+            goalCell: cover
+          }, budgetFeet);
+          verticalMoved += Number(step?.verticalFt ?? 0);
+          if ( step?.moved > 0 ) {
+            feetMoved += step.moved;
             budgetFeet = 0;
             actionsTaken++;
           }

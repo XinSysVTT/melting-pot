@@ -29,6 +29,11 @@ export function registerReactionHooks() {
   Hooks.on("updateToken", (doc, change) => {
     _reactionChain = _reactionChain.then(() => _onTokenMoved(doc, change)).catch(() => {});
   });
+  // Crucible 0.11.x action-triggered reactions (#33): spellcatch, gallowsHumor,
+  // and Inquisitor reactiveStrike against spellcasting in engagement
+  Hooks.on("createChatMessage", (message) => {
+    _reactionChain = _reactionChain.then(() => _onActionMessage(message)).catch(() => {});
+  });
   // Seed missing baselines at every turn boundary — covers joining a combat that is
   // already running (combatStart does not re-fire for clients that reload mid-combat)
   Hooks.on("updateCombat", (combat) => {
@@ -99,22 +104,90 @@ async function _onTokenMoved(doc, change) {
  * The system's own rules decide legality (own turn, escaped movers, already
  * reacted) — a rejection here is logged and harmless.
  */
-async function _attemptReactiveStrike(watcher, watcherDoc, mover) {
-  const lockKey = `${compat.actorKey(watcher)}:${compat.actorKey(mover)}`;
+async function _attemptReaction(watcher, watcherDoc, actionId, targets = []) {
+  const targetKey = targets[0] ? compat.actorKey(targets[0]) : "none";
+  const lockKey = `${compat.actorKey(watcher)}:${actionId}:${targetKey}`;
   if ( _strikeLocks.has(lockKey) ) return;
   _strikeLocks.add(lockKey);
   try {
-    const strike = compat.actions(watcher)?.reactiveStrike;
-    if ( !strike || !compat.isAttackAction(strike) ) return;
-    if ( !compat.isAffordable(strike, watcher) ) return;
+    const action = compat.actions(watcher)?.[actionId];
+    if ( !action || !compat.isAffordable(action, watcher) ) return;
+    if ( (actionId === "reactiveStrike") && !compat.isAttackAction(action) ) return;
 
-    debug(`reaction: ${watcher.name} strikes at ${mover.name} for leaving engagement`);
-    await compat.useAction(watcher, "reactiveStrike", {tokenDocument: watcherDoc, forcedTargets: [mover]});
+    debug(`reaction: ${watcher.name} uses ${actionId}${targets[0] ? ` → ${targets[0].name}` : ""}`);
+    await compat.useAction(watcher, actionId, {tokenDocument: watcherDoc, forcedTargets: targets});
     const pending = compat.latestActionMessage(watcher); // actor-scoped only
     if ( pending ) await compat.confirmActionMessage(pending);
   } catch (err) {
-    debug(`reaction strike failed (${watcher.name} → ${mover.name}):`, err);
+    debug(`reaction ${actionId} failed (${watcher.name}):`, err);
   } finally {
     setTimeout(() => _strikeLocks.delete(lockKey), 1000);
+  }
+}
+
+async function _attemptReactiveStrike(watcher, watcherDoc, mover) {
+  return _attemptReaction(watcher, watcherDoc, "reactiveStrike", [mover]);
+}
+
+/**
+ * Crucible 0.11.x message-triggered reactions (#33):
+ *  - `spellcatch` when a hostile casts a spell targeting an opted-in actor;
+ *  - `reactiveStrike` when a hostile casts a spell in engagement of an Inquisitor;
+ *  - `gallowsHumor` when a friendly ally critically fails a roll.
+ */
+async function _onActionMessage(message) {
+  if ( !getSetting(SETTINGS.ENABLE) || !game.user.isGM ) return;
+  if ( game.combat?.started !== true ) return;
+  const actionFlag = message?.flags?.crucible?.action;
+  if ( !actionFlag ) return;
+
+  const tokenId = message.speaker?.token;
+  const speakerDoc = tokenId
+    ? (canvas.tokens?.placeables ?? []).find(p => (p.document?.id ?? p.id) === tokenId)?.document
+    : null;
+  const speaker = speakerDoc?.actor ?? (message.speaker?.actor ? game.actors?.get?.(message.speaker.actor) : null);
+  if ( !speaker ) return;
+
+  const actionId = typeof actionFlag === "string" ? actionFlag : (actionFlag.id ?? "");
+  const hasTag = (tags, tag) => (tags?.has?.(tag) === true) || (tags?.includes?.(tag) === true);
+  // Never trigger a reaction off another reaction message (#33)
+  if ( ["reactiveStrike", "spellcatch", "gallowsHumor"].includes(actionId) || hasTag(actionFlag.tags, "reaction") ) return;
+
+  const isSpell = actionId.startsWith("spell.") || hasTag(actionFlag.tags, "spell");
+  const isCritFail = (message.rolls ?? []).some(r => r?.isCriticalFailure === true);
+  const D = CONST.TOKEN_DISPOSITIONS;
+  const reach = compat.engagementReachFeet();
+
+  // Extract all target ids/uuids from message flags if present
+  const targetIds = new Set(
+    (actionFlag.targets ?? message.flags?.crucible?.targets ?? [])
+      .flatMap(t => (typeof t === "string" ? [t] : [t?.id, t?.uuid, t?.actorId, t?.actorUuid, t?.tokenId, t?.tokenUuid]))
+      .filter(Boolean)
+  );
+
+  for ( const placeable of canvas.tokens?.placeables ?? [] ) {
+    const doc = placeable.document ?? placeable;
+    const watcher = doc.actor;
+    if ( !watcher || (watcher === speaker) || !isOptedIn(watcher) ) continue;
+    if ( compat.isDead(watcher) || compat.isIncapacitated(watcher) ) continue;
+
+    const disp = compat.dispositionTowards(watcher, speaker);
+    if ( isSpell && (disp === D.HOSTILE) ) {
+      // 1. spellcatch when targeted by a hostile spell
+      const targeted = targetIds.has(doc.id) || targetIds.has(watcher.id) || targetIds.has(watcher.uuid);
+      if ( targeted && compat.actions(watcher)?.spellcatch ) {
+        await _attemptReaction(watcher, doc, "spellcatch", [speaker]);
+      }
+      // 2. Inquisitor reactiveStrike against spellcasting in engagement
+      const hasInquisitor = watcher.talentIds?.has?.("inquisitor000000")
+        || compat.actorTalents(watcher).some(t => /inquisitor/i.test(t));
+      if ( hasInquisitor && speakerDoc ) {
+        const edge = compat.edgeDistanceFeet(compat.distanceFeet(doc, speakerDoc), doc, speakerDoc);
+        if ( edge <= reach ) await _attemptReaction(watcher, doc, "reactiveStrike", [speaker]);
+      }
+    } else if ( isCritFail && (disp === D.FRIENDLY) && compat.actions(watcher)?.gallowsHumor ) {
+      // 3. gallowsHumor when a friendly ally critically fails
+      await _attemptReaction(watcher, doc, "gallowsHumor", [speaker]);
+    }
   }
 }

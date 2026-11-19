@@ -6,8 +6,8 @@ Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melt
 
 ![Foundry VTT v14](https://img.shields.io/badge/Foundry%20VTT-14.366%2B%20(14.370)-orange?style=flat-square)
 ![Crucible](https://img.shields.io/badge/System-Crucible%200.10.2--0.11.3-blue?style=flat-square)
-![Version](https://img.shields.io/badge/Module-v0.18.2-informational?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-324%20passing-brightgreen?style=flat-square)
+![Version](https://img.shields.io/badge/Module-v0.19.0-informational?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-338%20passing-brightgreen?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)
 
 ---

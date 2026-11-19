@@ -110,11 +110,25 @@ export function inferenceLine(actor) {
   return game.i18n.format("PANEL.Infer.Line", {profile, confidence, reasons});
 }
 
+const ROLE_PATTERNS = [
+  {id: "guardian",   re: /\b(guardian|sentinel|protector|warden|defender|bulwark|tank|phalanx|bodyguard|interpose|taunt|stalwart|shield\s*wall)\b/i},
+  {id: "skirmisher", re: /\b(skirmisher|assassin|rogue|ambush(?:er)?|stalker|raider|striker|lurker|chameleon|nimble|evasive|pounce|hit\s*and\s*run)\b/i},
+  {id: "artillery",  re: /\b(artillery|archer|marksman|sniper|sharpshooter|mage|caster|spellcaster|warlock|shaman|volley)\b/i},
+  {id: "brute",      re: /\b(brute|berserker|juggernaut|brawler|charger|ravager)\b/i}
+];
+
+function matchRole(text) {
+  if ( typeof text !== "string" || !text ) return null;
+  for ( const {id, re} of ROLE_PATTERNS ) if ( re.test(text) ) return id;
+  return null;
+}
+
 /**
- * Infer a profile from the actor's offensive options and explain the choice.
- * Signals (thresholds unchanged from the original heuristic): an attack spell with
- * range ≥10 ft or an equipped ranged weapon (range ≥15 ft) → artillery; otherwise
- * brute. Each signal raises confidence; a mixed melee+ranged loadout lowers it.
+ * Infer a profile from the actor's offensive options, Crucible taxonomy/archetype
+ * details, and adversary talents (#31), explaining the choice.
+ * Signals: an attack spell with range ≥10 ft or an equipped ranged weapon
+ * (range ≥15 ft) → artillery; otherwise Crucible archetype/taxonomy/talents can
+ * classify guardian / skirmisher / artillery / brute; fallback is brute.
  * @returns {{id: string, confidence: number, reasons: {key: string, text: string}[]}}
  *  reasons carry a localization key plus a plain-text fallback.
  */
@@ -128,6 +142,17 @@ export function inferArchetypeDetailed(actor, spells = null) {
     return Number.isFinite(max) && (max >= 15);
   });
   const meleeWeapons = weapons.length - rangedWeapons.length;
+
+  // Crucible adversary taxonomy, archetype field, and talents (#31)
+  const rawArch = actor?.system?.details?.archetype;
+  const archLabel = typeof rawArch === "string" ? rawArch : (rawArch?.name ?? rawArch?.id ?? null);
+  const tax = compat.taxonomyOf(actor);
+  const taxLabel = typeof tax === "string" ? tax : (tax?.name ?? tax?.category ?? null);
+  const talents = compat.actorTalents(actor);
+  const archRole = matchRole(archLabel);
+  const taxRole = matchRole(taxLabel);
+  const matchedTalent = talents.find(t => matchRole(t) !== null) ?? null;
+  const talentRole = matchedTalent ? matchRole(matchedTalent) : null;
 
   const reasons = [];
   let id, confidence;
@@ -151,6 +176,15 @@ export function inferArchetypeDetailed(actor, spells = null) {
     } else {
       confidence = Math.max(0.5, confidence);
     }
+    if ( (archRole === "artillery") || (taxRole === "artillery") || (talentRole === "artillery") ) {
+      confidence = Math.min(0.98, confidence + 0.1);
+    }
+  } else if ( archRole || taxRole || talentRole ) {
+    id = archRole ?? talentRole ?? taxRole;
+    confidence = archRole ? 0.85 : (talentRole ? 0.8 : 0.75);
+    if ( archRole ) reasons.push({key: "PANEL.Infer.Taxonomy", name: archLabel, text: `archetype: ${archLabel}`});
+    if ( talentRole && (talentRole === id) ) reasons.push({key: "PANEL.Infer.Talent", name: matchedTalent, text: `talent: ${matchedTalent}`});
+    if ( taxRole && !archRole && (taxRole === id) ) reasons.push({key: "PANEL.Infer.Taxonomy", name: taxLabel, text: `taxonomy: ${taxLabel}`});
   } else {
     id = "brute";
     confidence = meleeWeapons > 0 ? 0.9 : 0.5;

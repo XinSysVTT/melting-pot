@@ -126,6 +126,10 @@ function ensurePanelClass() {
 
     /** Focus fire: the GM's currently targeted token becomes the AI's priority target. */
     static async #onFocusTargeted() {
+      if ( !game.combat?.started ) {
+        ui.notifications.warn(game.i18n.format("NOTIFY.FocusNeedsCombat"));
+        return;
+      }
       const targets = [...(game.user.targets ?? [])];
       if ( targets.length !== 1 ) {
         ui.notifications.warn(game.i18n.format("NOTIFY.FocusNeedsOne"));

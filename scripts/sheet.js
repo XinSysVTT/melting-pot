@@ -70,30 +70,26 @@ async function injectTab(app, element) {
   section.innerHTML = html;
   section.addEventListener("change", (event) => {
     event.stopPropagation(); // keep Crucible's submitOnChange away from our fields
-    onControlChange(event);
+    onControlChange(event, actor);
   });
   body.appendChild(section);
 }
 
-/** Persist the tab's controls through the same config setters the panel uses.
- *  All values are read up front: each setter may re-render the sheet, detaching
- *  the section while the writes are still in flight. */
-async function onControlChange(event) {
-  const section = event.currentTarget;
-  const actor = game.actors.get(section.querySelector("[data-actor-id]")?.dataset.actorId);
+/** Persist the changed tab control through the same config setters the panel uses.
+ *  Uses `app.actor` directly (NOT `game.actors.get(id)`) so unlinked token sheets
+ *  update the synthetic token actor rather than the world prototype, and writes
+ *  only the changed field instead of 5 sequential flag updates (#26). */
+async function onControlChange(event, actor) {
   if ( !actor ) return;
-  const field = (name) => section.querySelector(`[name="${name}"]`);
-  const values = {
-    auto: field("auto")?.checked === true,
-    archetype: field("archetype")?.value ?? "auto",
-    morale: field("morale")?.value ?? "",
-    moraleImmune: field("moraleImmune")?.checked === true,
-    aggression: field("aggression")?.value ?? ""
-  };
-  await setOptIn(actor, values.auto);
-  await setArchetypeOverride(actor, values.archetype);
-  await setMoraleOverride(actor, values.morale);
-  await setMoraleImmune(actor, values.moraleImmune);
-  await setAggressionOverride(actor, values.aggression);
-  log("sheet configuration saved:", actor.name);
+  const input = event.target;
+  const name = input?.name;
+  switch ( name ) {
+    case "auto": await setOptIn(actor, input.checked === true); break;
+    case "archetype": await setArchetypeOverride(actor, input.value ?? "auto"); break;
+    case "morale": await setMoraleOverride(actor, input.value ?? ""); break;
+    case "moraleImmune": await setMoraleImmune(actor, input.checked === true); break;
+    case "aggression": await setAggressionOverride(actor, input.value ?? ""); break;
+    default: return;
+  }
+  log("sheet configuration saved:", actor.name, name);
 }

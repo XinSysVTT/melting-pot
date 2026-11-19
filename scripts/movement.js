@@ -206,6 +206,29 @@ export function flankersOf(snap, targetDoc) {
 }
 
 /**
+ * Post-attack cover (#34): find the nearest free, wall-reachable, non-threatened
+ * cell within the remaining stride budget (capped at 4 cells) from which line of
+ * sight to `threatDoc` is blocked. Null when no cover is nearby.
+ */
+export function coverCell(selfCell, threatDoc, selfDoc, budgetFeet, avoid = null) {
+  if ( !selfCell || !threatDoc || !selfDoc || !(budgetFeet > 0) ) return null;
+  const g = compat.gridInfo();
+  const maxR = Math.min(Math.floor(budgetFeet / Math.max(g.distance, 0.5)), 4);
+  if ( maxR < 1 ) return null;
+  const selfCenter = cellCenter(selfCell, g.size);
+  const candidates = ringAround(selfCell, maxR)
+    .filter(c => !isOccupied(c, selfDoc, []))
+    .filter(c => !(avoid && avoid(c)))
+    .filter(c => !wallBetween(selfDoc, selfCell, c, g.size))
+    .filter(c => compat.sightBlockedFromPoint(selfDoc, cellCenter(c, g.size), threatDoc) === true)
+    .sort((a, b) => {
+      const ca = cellCenter(a, g.size); const cb = cellCenter(b, g.size);
+      return Math.hypot(ca.x - selfCenter.x, ca.y - selfCenter.y) - Math.hypot(cb.x - selfCenter.x, cb.y - selfCenter.y);
+    });
+  return candidates[0] ?? null;
+}
+
+/**
  * Number of BFS steps from `selfCell` to `goalCell`, or null when unreachable
  * within the search budget (#15 — level transitions by walking distance).
  */
@@ -436,7 +459,12 @@ export async function moveTowards(snap, plan, budgetFeet) {
       const destination = cellCenter(free, size);
       debug(`movement: de-overlap from (${selfCenter.x},${selfCenter.y}) → cell ${JSON.stringify(free)}`);
       const before = tokenCenter(selfDoc);
-      await faceTowards(selfDoc, destination);
+      // Open any unlocked closed doors along the hop segment before moving (#34)
+  for ( const door of compat.closedUnlockedDoorsBetween(before, destination) ) {
+    debug("movement: opening unlocked door along path");
+    await compat.openDoor(door);
+  }
+  await faceTowards(selfDoc, destination);
       await compat.moveTokenTo(selfDoc, destination.x, destination.y);
       const after = tokenCenter(selfDoc);
       const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
@@ -462,7 +490,12 @@ export async function moveTowards(snap, plan, budgetFeet) {
     }
     const destination = cellCenter(free, size);
     const before = tokenCenter(selfDoc);
-    await faceTowards(selfDoc, destination);
+    // Open any unlocked closed doors along the hop segment before moving (#34)
+  for ( const door of compat.closedUnlockedDoorsBetween(before, destination) ) {
+    debug("movement: opening unlocked door along path");
+    await compat.openDoor(door);
+  }
+  await faceTowards(selfDoc, destination);
     await compat.moveTokenTo(selfDoc, destination.x, destination.y);
     const after = tokenCenter(selfDoc);
     const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
@@ -475,7 +508,8 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // short-circuit used to swallow every kite as "in-standoff" — artillery never
   // backed away, its budget was zeroed for "no progress", and it defended.
   const desiredRange = plan.desiredRange ?? 0;
-  if ( plan.target && plan.profile.prefersRanged && (plan.reason !== "kite")
+  if ( plan.target && plan.profile.prefersRanged && !plan.goalCell
+    && (plan.reason !== "kite") && (plan.reason !== "cover")
     && (plan.target.distanceFeet <= desiredRange * 1.1) ) {
     return {moved: 0, verticalFt: 0, reason: "in-standoff"};
   }
@@ -565,6 +599,11 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // resolves, so give the doc a settle beat before reading it.
   const before = tokenCenter(selfDoc);
   const elevBefore = Number(selfDoc.elevation ?? 0);
+  // Open any unlocked closed doors along the hop segment before moving (#34)
+  for ( const door of compat.closedUnlockedDoorsBetween(before, destination) ) {
+    debug("movement: opening unlocked door along path");
+    await compat.openDoor(door);
+  }
   await faceTowards(selfDoc, destination);
   // Approach moves also travel vertically toward the target's elevation: a hovering
   // drake descends as it closes, a hunter climbs toward a ledge. Gates on vertical
@@ -612,7 +651,13 @@ function pxToFeet(px, size, distance) {
 /** Does the straight line between two cells cross a movement-blocking wall?
  *  Unavailable collision testing counts as clear (no behavior change). */
 function wallBetween(selfDoc, cellA, cellB, size) {
-  return compat.moveBlocked(selfDoc, cellCenter(cellA, size), cellCenter(cellB, size)) === true;
+  const a = cellCenter(cellA, size);
+  const b = cellCenter(cellB, size);
+  if ( compat.moveBlocked(selfDoc, a, b) !== true ) return false;
+  // Unlocked closed doors are traversable in BFS only when no solid/locked wall
+  // also blocks the same segment (#34)
+  const doors = compat.closedUnlockedDoorsBetween(a, b);
+  return !doors.length || compat.hasBlockingNonDoorWallBetween(a, b);
 }
 
 /**
