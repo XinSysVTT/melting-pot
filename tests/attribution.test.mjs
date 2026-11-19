@@ -64,14 +64,15 @@ describe("attribution: dispatch", () => {
     assert.deepEqual(second, [10]);
   });
 
-  test("reserve-pool actors lose wounds, and health changes do not fire", () => {
-    const actor = makeActor({name: "Hero", hp: [70, 70], wounds: [10, 10]});
+  test("reserve-pool actors take wounds upward, and health changes do not fire", () => {
+    // Crucible actor-base.mjs:257: wounds start at 0 and count UP toward max (#17)
+    const actor = makeActor({name: "Hero", hp: [70, 70], wounds: [0, 10]});
     const combat = makeCombat([{actor}]);
     const seen = [];
     onPoolLoss((a, lost) => seen.push(lost));
     Hooks.callAll("combatStart", combat);
-    actor.resources.wounds.value = 6;
-    update(actor, "wounds", 6);
+    actor.resources.wounds.value = 4;
+    update(actor, "wounds", 4);
     assert.deepEqual(seen, [4]);
     actor.resources.health.value = 50;
     update(actor, "health", 50);

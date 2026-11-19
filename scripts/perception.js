@@ -66,21 +66,32 @@ export function snapshot(actor, tokenOverride = null) {
   const hidden = [];
   const hiddenSeen = new Set();
 
+  const selfPlaceable = token?.object ?? token ?? null;
   for ( const placeable of canvas.tokens?.placeables ?? [] ) {
     const doc = placeable.document ?? placeable;
     const other = doc.actor;
     if ( !other || (doc === tokenDocument) || (doc.id && tokenDocument.id && (doc.id === tokenDocument.id)) ) continue;
     if ( (other === actor) && ((actor._tokens?.length ?? 0) <= 1) ) continue;
     if ( other.type === "group" ) continue; // group aggregates are not individual combatants
-    if ( doc.hidden === true ) {
+    const disposition = compat.dispositionTowards(actor, other);
+    // Undetected tokens: GM-hidden OR non-friendly tokens hidden via Crucible's
+    // own stealth/detection rules (hide/sneak/invisible) when `canDetect` is
+    // available (#22). Friendly allies are never dropped by `canDetect` so
+    // healing, friendly-fire checks, withdrawal, and group tactics still see them.
+    let undetected = doc.hidden === true;
+    if ( !undetected && (disposition !== D.FRIENDLY) && (typeof selfPlaceable?.canDetect === "function") ) {
+      try { undetected = selfPlaceable.canDetect(placeable) === false; }
+      catch { /* detection API unavailable — fall back to doc.hidden */ }
+    }
+    if ( undetected ) {
       // Undetected presence — remembered, not perceived. Corpses are not worth hunting.
-      if ( !hiddenSeen.has(other.id) && !compat.isIncapacitated(other) && !compat.isDead(other) ) {
-        hiddenSeen.add(other.id);
-        hidden.push({actor: other, tokenDocument: doc, disposition: compat.dispositionTowards(actor, other)});
+      const hKey = compat.actorKey(other);
+      if ( hKey && !hiddenSeen.has(hKey) && !compat.isIncapacitated(other) && !compat.isDead(other) ) {
+        hiddenSeen.add(hKey);
+        hidden.push({actor: other, tokenDocument: doc, disposition});
       }
       continue;
     }
-    const disposition = compat.dispositionTowards(actor, other);
     if ( disposition === D.SECRET ) continue;
     const level = compat.tokenLevel(doc);
     const entry = {

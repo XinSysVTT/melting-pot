@@ -49,7 +49,8 @@ export const ARCHETYPES = {
     finishWeight: 10,
     distanceWeight: 4,
     flankWeight: 4,
-    defendBias: 0.7
+    defendBias: 0.7,
+    protectWeight: 15      // bonus for enemies menacing a vulnerable ally (bodyguard, #14)
   }
 };
 

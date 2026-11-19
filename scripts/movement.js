@@ -126,7 +126,7 @@ export function nearestFreeCell(cell, selfDoc, skipDocs = []) {
  * current center distance. Threatened cells (avoid) are only used when no safe
  * candidate exists — engaging beats standing frozen in the open.
  */
-export function engageCell(selfCell, targetCell, selfDoc, targetDoc, avoid = null) {
+export function engageCell(selfCell, targetCell, selfDoc, targetDoc, avoid = null, flankers = []) {
   const g = compat.gridInfo();
   const targetCenter = cellCenter(targetCell, g.size);
   const selfCenter = cellCenter(selfCell, g.size);
@@ -165,12 +165,53 @@ export function engageCell(selfCell, targetCell, selfDoc, targetDoc, avoid = nul
     .filter(o => Math.abs(o.dist - desired) <= 0.75)
     .filter(o => !isOccupied(o.cell, selfDoc, [targetDoc]))
     .filter(o => o.dist < selfDist - 0.01)
-    .sort((a, b) => Math.hypot(a.center.x - selfCenter.x, a.center.y - selfCenter.y) - Math.hypot(b.center.x - selfCenter.x, b.center.y - selfCenter.y));
+    .map(o => {
+      // Flanking destinations (#13): travel cost in cells, discounted for cells
+      // OPPOSITE an ally already engaged with the target (cosine of the angle
+      // between candidate→target and ally→target; -1 = directly across). The
+      // discount is capped by TUNING.movement.flankBiasCells, so a flank is only
+      // taken when the detour is modest.
+      const travel = Math.hypot(o.center.x - selfCenter.x, o.center.y - selfCenter.y) / g.size;
+      let opposite = 0;
+      for ( const f of flankers ) {
+        const ax = f.x - targetCenter.x; const ay = f.y - targetCenter.y;
+        const cx = o.center.x - targetCenter.x; const cy = o.center.y - targetCenter.y;
+        const norm = Math.hypot(ax, ay) * Math.hypot(cx, cy);
+        if ( norm > 0 ) opposite = Math.max(opposite, -((ax * cx) + (ay * cy)) / norm);
+      }
+      return {...o, cost: travel - (TUNING.movement.flankBiasCells * opposite)};
+    })
+    .sort((a, b) => a.cost - b.cost);
   if ( !candidates.length ) {
     debug("engageCell: 0 candidates after filters (allCells=", allCells.length, ")");
   }
   const safe = avoid ? candidates.filter(o => !avoid(o.cell)) : candidates;
   return (safe[0] ?? candidates[0])?.cell ?? null;
+}
+
+/**
+ * Centers of living allies already engaged with the target (#13) — the anchors
+ * an approaching melee combatant tries to stand across from.
+ */
+export function flankersOf(snap, targetDoc) {
+  if ( !targetDoc ) return [];
+  const out = [];
+  for ( const a of snap?.allies ?? [] ) {
+    if ( a.incapacitated || !a.tokenDocument ) continue;
+    let d;
+    try { d = compat.distanceFeet(a.tokenDocument, targetDoc); } catch { continue; }
+    if ( Number.isFinite(d) && (d <= TUNING.targeting.meleeBandFeet) ) out.push(tokenCenter(a.tokenDocument));
+  }
+  return out;
+}
+
+/**
+ * Number of BFS steps from `selfCell` to `goalCell`, or null when unreachable
+ * within the search budget (#15 — level transitions by walking distance).
+ */
+export function pathCells(selfCell, goalCell, selfDoc) {
+  const {path, reached} = approachStep(selfCell, goalCell, Infinity, selfDoc, null);
+  return reached ? (path?.length ?? 0) : null;
 }
 
 /**
@@ -429,9 +470,12 @@ export async function moveTowards(snap, plan, budgetFeet) {
     return {moved, verticalFt: 0, reason: moved > 0 ? "moved" : "blocked"};
   }
 
-  // Already in the desired position?
+  // Already in the desired position? Only meaningful while closing in: a kite
+  // is issued precisely BECAUSE the target is inside the standoff, so this
+  // short-circuit used to swallow every kite as "in-standoff" — artillery never
+  // backed away, its budget was zeroed for "no progress", and it defended.
   const desiredRange = plan.desiredRange ?? 0;
-  if ( plan.target && plan.profile.prefersRanged
+  if ( plan.target && plan.profile.prefersRanged && (plan.reason !== "kite")
     && (plan.target.distanceFeet <= desiredRange * 1.1) ) {
     return {moved: 0, verticalFt: 0, reason: "in-standoff"};
   }
@@ -447,7 +491,8 @@ export async function moveTowards(snap, plan, budgetFeet) {
         ? fleeCell(snap, plan, size, distance, budgetFeet, avoidThreat)
         : plan.profile.prefersRanged
           ? standoffCell(selfCell, targetCell, desiredRange, size, distance, budgetFeet, snap.self, targetDoc, avoidThreat)
-          : engageCell(selfCell, targetCell, snap.self, targetDoc, avoidThreat);
+          : engageCell(selfCell, targetCell, snap.self, targetDoc, avoidThreat,
+            plan.reason === "attack" ? flankersOf(snap, targetDoc) : []);
 
   if ( !goalCell || sameCell(goalCell, selfCell) ) {
     // Planar-adjacent (or boxed in) but vertically separated: the elevation-aware

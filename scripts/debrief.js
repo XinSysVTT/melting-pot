@@ -32,12 +32,14 @@ export function registerDebriefHooks() {
 function _track(actor, lost, attacker) {
   const book = currentLedger();
   if ( lost > 0 && attacker ) {
-    const dealt = book.damageDealt.get(attacker.id) ?? {name: attacker.name, total: 0};
+    const aKey = compat.actorKey(attacker);
+    const dealt = book.damageDealt.get(aKey) ?? {name: attacker.name, total: 0};
     dealt.total += lost;
-    book.damageDealt.set(attacker.id, dealt);
+    book.damageDealt.set(aKey, dealt);
   }
-  if ( compat.isDead(actor) && !book.kills.some(k => k.id === actor.id) ) {
-    book.kills.push({id: actor.id, name: actor.name});
+  const vKey = compat.actorKey(actor);
+  if ( compat.isDead(actor) && !book.kills.some(k => k.id === vKey) ) {
+    book.kills.push({id: vKey, name: actor.name});
   }
 }
 

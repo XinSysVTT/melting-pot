@@ -12,6 +12,7 @@
  * combat starts and survives page reloads only within the session.
  */
 import {onPoolLoss} from "./attribution.js";
+import * as compat from "./compat.js";
 import {debug} from "./logger.js";
 
 let store = {combatId: null, round: null, grudges: new Map(), lastTargets: new Map(), sharedTargets: new Map(), buffsUsed: new Set(), lastKnown: new Map()};
@@ -87,15 +88,16 @@ export function recordLastTarget(memory, actorId, targetActorId) {
  *                                        prebuilt memory store; defaults to game.combat
  */
 export function recordPlanTarget(actor, plan, combatOrStore = null) {
-  const targetActorId = plan?.target?.actor?.id;
-  if ( !actor?.id || !targetActorId ) return;
+  const actorKey = compat.actorKey(actor);
+  const targetKey = compat.actorKey(plan?.target?.actor);
+  if ( !actorKey || !targetKey ) return;
   const memory = (combatOrStore?.lastTargets instanceof Map)
     ? combatOrStore
     : getMemory(combatOrStore ?? game.combat);
   if ( plan.type !== "flee" ) {
-    recordTargetChoice(memory, actor.id, targetActorId);
+    recordTargetChoice(memory, actorKey, targetKey);
   }
-  recordLastTarget(memory, actor.id, targetActorId);
+  recordLastTarget(memory, actorKey, targetKey);
 }
 
 /* -------------------------------------------- */
@@ -107,14 +109,17 @@ export function recordPlanTarget(actor, plan, combatOrStore = null) {
  *  perception snapshot's enemy list. */
 export function noteSightings(memory, witness, enemies, round) {
   if ( !memory?.lastKnown ) return;
+  const witnessKey = compat.actorKey(witness);
   for ( const e of enemies ) {
     if ( !e?.actor || e.incapacitated ) continue;
-    memory.lastKnown.set(e.actor.id, {
+    const key = compat.actorKey(e.actor);
+    if ( !key ) continue;
+    memory.lastKnown.set(key, {
       cell: e.cell,
       levelId: e.levelId ?? null,
       elevation: e.elevation ?? 0,
       round,
-      witness: witness?.id ?? null
+      witness: witnessKey
     });
   }
 }
@@ -144,8 +149,11 @@ export function resetMemory() {
 function _recordGrudge(victim, lost, attacker) {
   if ( !attacker ) return debug(`memory: ${victim.name} lost ${lost} hp (attacker unknown)`);
   const memory = getMemory(game.combat);
-  const grudgeMap = memory.grudges.get(victim.id) ?? new Map();
-  grudgeMap.set(attacker.id, (grudgeMap.get(attacker.id) ?? 0) + lost);
-  memory.grudges.set(victim.id, grudgeMap);
+  const victimKey = compat.actorKey(victim);
+  const attackerKey = compat.actorKey(attacker);
+  if ( !victimKey || !attackerKey ) return;
+  const grudgeMap = memory.grudges.get(victimKey) ?? new Map();
+  grudgeMap.set(attackerKey, (grudgeMap.get(attackerKey) ?? 0) + lost);
+  memory.grudges.set(victimKey, grudgeMap);
   debug(`memory: grudge ${victim.name} → ${attacker.name} +${lost}`);
 }

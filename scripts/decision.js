@@ -18,11 +18,14 @@
  *   null                                            — end the turn
  */
 import * as compat from "./compat.js";
-import {pickTarget} from "./targeting.js";
+import {pickTarget, killAssessment} from "./targeting.js";
+import * as evaluation from "./evaluation.js";
+import {varietyFor} from "./variety.js";
 import {resolveArchetype} from "./archetypes.js";
 import {DISPOSITIONS} from "./morale.js";
 import {TUNING} from "./tuning.js";
-import {tokenCenter, cellDistance} from "./utils.js";
+import {tokenCenter, cellDistance, pointToCell} from "./utils.js";
+import {pathCells} from "./movement.js";
 import {getSetting, SETTINGS} from "./settings.js";
 import {debug} from "./logger.js";
 
@@ -107,8 +110,11 @@ export function decide(actor, snap, ctx) {
     b.attackPool.map(a => a.id).join(",") || "(none)",
     b.prone ? "PRONE" : "", b.exposed ? "EXPOSED" : "");
 
-  // 1. Routing overrides everything: drop it all and run from the nearest threat
-  if ( b.morale?.disposition === DISPOSITIONS.ROUTING ) {
+  // 1. Routing overrides everything: drop it all and run from the nearest threat.
+  //    A cornered router (its flee found nowhere to go this turn) fights back
+  //    like a wavering combatant instead: attacks in reach, never advances (#9).
+  const cornered = (b.morale?.disposition === DISPOSITIONS.ROUTING) && (ctx.cornered === true);
+  if ( (b.morale?.disposition === DISPOSITIONS.ROUTING) && !cornered ) {
     const nearest = b.enemies.slice().sort((a, b2) => a.distanceFeet - b2.distanceFeet)[0];
     if ( nearest ) {
       debug("decision: routing — flee");
@@ -151,32 +157,69 @@ export function decide(actor, snap, ctx) {
     preferRanged: b.profile.prefersRanged,
     selfToken: snap.selfToken,
     memory: b.memory,
-    actorId: b.actor.id
+    actorId: compat.actorKey(b.actor),
+    attackPool: b.attackPool,
+    ap: b.ap,
+    allies: b.allies,
+    variety: varietyFor(b.actor)
   });
   if ( !target ) return fillerPlan(b);
 
-  // 4. Support casting before offense: heal, then buff
+  // 4. Competing behaviors (#12). Support casting, tactical withdrawal, standing
+  //    up and attacking each PROPOSE a plan with a score; the best one wins. The
+  //    scores (TUNING.behavior) keep the old priority order as the default —
+  //    support before offense, standing before swinging prone — but real
+  //    trade-offs now resolve by value: a kill shot beats falling back or
+  //    standing up, an urgent heal beats a kill shot, a scratch heal does not.
+  //    Movement (level transitions, approach, kite) remains the fallback when
+  //    nothing here proposes anything.
+  const wavering = (b.morale?.disposition === DISPOSITIONS.WAVERING) || cornered;
+  const S = TUNING.behavior;
+  const candidates = [];
+
   const support = supportPlan(b);
-  if ( support ) return support;
+  if ( support ) candidates.push(support);
 
-  const wavering = b.morale?.disposition === DISPOSITIONS.WAVERING;
+  //    Tactical withdrawal (#10): a steady combatant badly hurt but not broken
+  //    falls back toward an allied healer (or behind a better-placed ally) when
+  //    an enemy is on top of it, and — with a healer to wait for — holds
+  //    rather than pressing back in. Bosses and the fearless never withdraw.
+  const withdrawal = withdrawalPlan(b, wavering);
+  if ( withdrawal?.plan ) candidates.push({id: "withdraw", plan: withdrawal.plan, score: S.withdraw});
+  const holdForHealer = withdrawal?.hold === true;
 
-  // 4.5 Prone: any real movement stands you up (the system's own rule for non-crawl
-  //     waypoints), and standing beats attacking through the prone bane. Wavering
-  //     combatants stay down rather than advance; boxed-in ones produce no movement
-  //     and fall through to attacking prone.
+  //    Prone: any real movement stands you up (the system's own rule for non-crawl
+  //    waypoints), and standing beats attacking through the prone bane. Wavering
+  //    combatants stay down rather than advance; boxed-in ones produce no movement
+  //    and fall through to attacking prone.
   if ( b.prone && !wavering && (b.budgetFeet > 0) ) {
-    debug("decision: move (stand up from prone)");
-    return {type: "move", target, profile: b.profile, reason: "stand", desiredRange: 0};
+    candidates.push({id: "stand", score: S.stand,
+      plan: {type: "move", target, profile: b.profile, reason: "stand", desiredRange: 0}});
   }
 
-  // 5. Offense: the best attack usable at this distance
+  //    Offense: the best attack usable at this distance
   const standoff = b.profile.prefersRanged ? standoffRange(b) : 0;
   const chosen = selectAttack(b, target);
   const tooClose = b.profile.prefersRanged && (target.distanceFeet < standoff * 0.5);
-  if ( chosen && !tooClose ) {
-    debug("decision: attack", chosen.id, "→", target.actor.name);
-    return {type: "attack", actionId: chosen.id, label: chosen.name ?? chosen.id, target};
+  // A ranged profile crowded inside half its standoff kites first — but when it
+  // cannot move (budget spent by the one-hop kite, boxed in, or a turn that
+  // started with no movement) it fights from where it stands instead of
+  // defending with a valid attack in hand. Crowded, a melee option in reach
+  // beats shooting point-blank.
+  const canKite = b.budgetFeet > 0;
+  if ( chosen && (!tooClose || !canKite) ) {
+    const pick = tooClose ? (selectAttack(b, target, {meleeOnly: true}) ?? chosen) : chosen;
+    const kill = killAssessment(target, b.attackPool, b.ap);
+    const killShot = (kill.potential > 0) && (kill.potential >= kill.remaining);
+    candidates.push({id: killShot ? "attack (kill shot)" : "attack", score: S.attack + (killShot ? S.killShot : 0),
+      plan: {type: "attack", actionId: pick.id, label: pick.name ?? pick.id, target}});
+  }
+
+  if ( candidates.length ) {
+    candidates.sort((a, c) => c.score - a.score);
+    debug("decision: behaviors", candidates.map(c => `${c.id}=${c.score.toFixed(1)}`).join(", "),
+      "→", candidates[0].id, candidates[0].plan.target?.actor?.name ?? "");
+    return candidates[0].plan;
   }
 
   // 5.5 Verticality: the target lives on another LEVEL and nothing in the pool can
@@ -205,6 +248,7 @@ export function decide(actor, snap, ctx) {
     // no floor change to hunt — the elevation-aware approach below closes the
     // gap instead of defending.
     let bandsPutTargetOnOurLevel = false;
+    const candidates = [];
     for ( const t of compat.levelTransitions() ) {
       // A fixed level list must include the target's level when the target names
       // one; an empty list serves every level (compat.levelTransitions) and is
@@ -229,7 +273,41 @@ export function decide(actor, snap, ctx) {
       }
       if ( !resolved || (resolved === selfLevelId) ) continue;
       const d = Math.hypot(t.x - selfCenter.x, t.y - selfCenter.y);
-      if ( d < bestDist ) { bestDist = d; transition = t; destinationLevelId = resolved; }
+      candidates.push({t, resolved, d});
+    }
+    // Walking distance, not crow-flies (#15): a stairwell just behind a wall can
+    // be far longer to reach than one farther away in the open. BFS path length
+    // ranks the candidates; unreachable ones fall behind every reachable one, and
+    // when no path resolves at all the straight-line order stands.
+    if ( candidates.length > 1 ) {
+      const size = compat.gridInfo().size;
+      // Memoize transition path lengths per (selfCell, transition) within the round (#24)
+      const round = game.combat?.round ?? 0;
+      const cache = b.memory
+        ? (b.memory._transitionPaths?.round === round
+          ? b.memory._transitionPaths.map
+          : (b.memory._transitionPaths = {round, map: new Map()}).map)
+        : null;
+      const cellTag = `${b.snap.selfLevelId ?? ""}:${b.snap.selfCell?.col ?? 0},${b.snap.selfCell?.row ?? 0}`;
+      for ( const c of candidates ) {
+        const key = `${compat.actorKey(b.actor)}:${cellTag}:${c.t.x},${c.t.y}`;
+        if ( cache?.has(key) ) {
+          c.path = cache.get(key);
+        } else {
+          try { c.path = pathCells(b.snap.selfCell, pointToCell({x: c.t.x, y: c.t.y}, size), b.snap.self); }
+          catch { c.path = null; }
+          cache?.set(key, c.path);
+        }
+      }
+    }
+    const anyPath = candidates.some(c => Number.isFinite(c.path));
+    candidates.sort((a, c) => anyPath
+      ? ((Number.isFinite(a.path) ? a.path : Infinity) - (Number.isFinite(c.path) ? c.path : Infinity)) || (a.d - c.d)
+      : (a.d - c.d));
+    if ( candidates[0] ) {
+      transition = candidates[0].t;
+      destinationLevelId = candidates[0].resolved;
+      bestDist = candidates[0].d;
     }
     if ( transition && destinationLevelId && (destinationLevelId !== selfLevelId) ) {
       debug("decision: move (seek level transition →", transition.name, ")");
@@ -273,8 +351,20 @@ export function decide(actor, snap, ctx) {
   // 6. Reposition: approach, or kite away when an enemy is inside half the standoff.
   //    Wavering combatants refuse to advance; an exposed one holds its ground rather
   //    than pressing in while it is easier to hit (retreat bias).
-  const advancing = !wavering && !b.exposed;
+  const immuneTarget = b.attackPool.length > 0 && b.attackPool.every(a => {
+    const ev = evaluation.expectedDamage(a, target.actor);
+    return ev && (ev.expected <= 0);
+  });
+  const advancing = !wavering && !b.exposed && !holdForHealer && !immuneTarget;
   if ( b.budgetFeet > 0 && (tooClose || advancing) ) {
+    // Synchronized charge (#14): a melee charger that cannot reach this turn and
+    // would arrive far ahead of its lagging allies waits for them once, instead
+    // of feeding itself in piecemeal
+    if ( !tooClose && chargeHold(b, target) ) {
+      debug("decision: holding the charge for lagging allies");
+      const hold = fillerPlan(b);
+      return hold ? {...hold, chargeHold: true} : null; // defend while waiting (or end the turn)
+    }
     debug("decision: move", target.actor.name, `(${tooClose ? "kite" : "approach"}, budget ${b.budgetFeet}ft)`);
     // Approach moves also adjust elevation toward the target — a hovering drake
     // descends to engage, a ground hunter climbs toward an elevated foe. Only
@@ -352,18 +442,20 @@ function pursuitPlan(b, focusTokenId) {
   const round = game.combat?.round ?? 0;
 
   const candidates = [];
+  const selfKey = compat.actorKey(b.actor);
   for ( const entry of b.hidden ) {
-    const seen = memory.lastKnown.get(entry.actor.id);
+    const entryKey = compat.actorKey(entry.actor);
+    const seen = memory.lastKnown.get(entryKey);
     if ( !seen ) continue; // never seen — nothing to hunt on
     const age = round - seen.round;
     if ( age >= TUNING.hidden.maxAgeRounds ) {
-      memory.lastKnown.delete(entry.actor.id); // stale — the trail has gone cold
+      memory.lastKnown.delete(entryKey); // stale — the trail has gone cold
       continue;
     }
     const focused = !!focusTokenId && (entry.tokenDocument?.id === focusTokenId);
     if ( (entry.disposition !== CONST.TOKEN_DISPOSITIONS.HOSTILE) && !focused ) continue;
     // An ally's report needs the awareness to have overheard it; own sightings are free
-    if ( (seen.witness !== b.actor.id) && !focused ) {
+    if ( (seen.witness !== selfKey) && !focused ) {
       const passive = compat.awarenessPassive(b.actor);
       if ( (passive != null) && (passive < TUNING.hidden.shareAwarenessMin) ) continue;
     }
@@ -406,6 +498,73 @@ function pursuitPlan(b, focusTokenId) {
   };
 }
 
+/** Does this perceived ally carry a restoration spell? */
+function isHealer(entry) {
+  try { return compat.spellActions(entry.actor).some(s => compat.spellKind(s) === "heal"); }
+  catch { return false; }
+}
+
+/**
+ * Tactical withdrawal (#10). Returns {plan} to fall back now, {hold: true} to
+ * stop advancing while a healer is on the way, or null for normal behavior.
+ */
+function withdrawalPlan(b, wavering) {
+  const W = TUNING.withdraw;
+  if ( wavering || b.isBoss || !(b.selfHealthPct < W.healthPct) ) return null;
+  if ( b.actor.getFlag?.("melting-pot", "moraleImmune") === true ) return null; // the fearless stand
+  if ( !b.enemies.length ) return null;
+  const nearest = b.enemies.reduce((m, e) => (e.distanceFeet < m.distanceFeet ? e : m));
+  const livingAllies = b.allies.filter(a => !a.incapacitated && (a.actor !== b.actor));
+  const healers = livingAllies.filter(isHealer);
+  const pressed = nearest.distanceFeet <= W.threatFeet;
+
+  // Refuge: the nearest healer; otherwise the nearest ally standing well behind
+  // us relative to the closest enemy (the front line is between it and them)
+  let refuge = healers.sort((a, c) => a.distanceFeet - c.distanceFeet)[0] ?? null;
+  if ( !refuge && pressed ) {
+    refuge = livingAllies.filter(a => {
+      if ( !a.tokenDocument || !nearest.tokenDocument ) return false;
+      try { return compat.distanceFeet(a.tokenDocument, nearest.tokenDocument) >= nearest.distanceFeet + W.marginFeet; }
+      catch { return false; }
+    }).sort((a, c) => a.distanceFeet - c.distanceFeet)[0] ?? null;
+  }
+  if ( !refuge ) return null;
+  if ( pressed && (b.budgetFeet > 0) && (refuge.distanceFeet > W.refugeMinFeet) ) {
+    debug("decision: withdraw toward", refuge.actor.name, `(${Math.round(b.selfHealthPct * 100)}% health)`);
+    return {plan: {
+      type: "move", target: refuge, profile: {...b.profile, prefersRanged: false},
+      reason: "withdraw", desiredRange: 0
+    }};
+  }
+  return healers.length ? {hold: true} : null;
+}
+
+/**
+ * Synchronized charge (#14): should this melee combatant wait a turn for allies?
+ * Only when it cannot reach the target this turn anyway, no ally is already
+ * fighting the target, and some ally lags well behind — at most
+ * TUNING.group.maxChargeHolds times per combat so it never becomes a stalemate.
+ */
+function chargeHold(b, target) {
+  const G = TUNING.group;
+  if ( b.isBoss || b.profile.prefersRanged || !target.tokenDocument || !b.memory ) return false;
+  if ( target.distanceFeet <= b.budgetFeet + meleeRangeFeet() ) return false; // can strike this turn
+  const key = compat.actorKey(b.actor);
+  if ( (b.memory.chargeHolds?.get(key) ?? 0) >= G.maxChargeHolds ) return false;
+  const distTo = (a) => {
+    try { return compat.distanceFeet(a.tokenDocument, target.tokenDocument); } catch { return null; }
+  };
+  const allies = b.allies.filter(a => !a.incapacitated && a.tokenDocument && (a.actor !== b.actor));
+  if ( !allies.length ) return false;
+  const dists = allies.map(distTo).filter(Number.isFinite);
+  if ( dists.some(d => d <= TUNING.targeting.meleeBandFeet) ) return false; // someone is already in the fight
+  if ( !dists.some(d => d >= target.distanceFeet + G.chargeLeadFeet) ) return false; // nobody lagging
+  // Do NOT mutate chargeHolds here (#23): the engine records it only after the
+  // defend filler succeeds (just like buffsUsed), so a rejected defend does not
+  // burn the hold and trigger a charge on the very same turn.
+  return true;
+}
+
 /** Preferred engagement distance in feet for a ranged profile: longest attack reach (spells included). */
 function standoffRange(b) {
   let max = 0;
@@ -428,7 +587,7 @@ function standoffRange(b) {
  * ties break on higher AP cost (spend big hits while points remain). Bosses and elites
  * favor their Heroism-fueled actions while the resource lasts.
  */
-function selectAttack(b, target) {
+function selectAttack(b, target, {meleeOnly = false} = {}) {
   const melee = meleeRangeFeet();
   // Attack ranges are measured body-edge to body-edge; perception's distanceFeet is
   // center-to-center. A size-4 brute touching a foe sits 4 ft out center-to-center —
@@ -445,6 +604,7 @@ function selectAttack(b, target) {
   for ( const action of b.attackPool ) {
     const isRanged = compat.isRangedAction(action);
     const isMelee = compat.isMeleeAction(action);
+    if ( meleeOnly && isRanged ) continue;
     // Line of sight: no shooting (or swinging) through the walls of a house
     if ( target.sightBlocked === true ) continue;
     if ( !isRanged && !sameLevel ) continue; // no melee across levels
@@ -460,27 +620,65 @@ function selectAttack(b, target) {
     if ( effective > maxRange ) continue;
 
     // AOE discipline: region spells want a cluster — at least two enemies in the
-    // effect area, otherwise the focus cost is wasted on a single victim
+    // effect area, otherwise the focus cost is wasted on a single victim — and
+    // must not catch allies in the blast (friendly fire).
+    // Caster-centered shapes (pulse/aura) measure around self (#20); target-centered
+    // blasts measure around target and also check if self would be caught in it.
     if ( compat.spellKind(action) === "region" ) {
       const radius = Number.isFinite(action.target?.size) ? action.target.size : TUNING.support.aoeDefaultRadius;
-      const near = b.enemies.filter(e => {
-        if ( target.tokenDocument && e.tokenDocument && compat.distanceFeet ) {
-          try { return compat.distanceFeet(target.tokenDocument, e.tokenDocument) <= radius; }
-          catch { return Math.abs(e.distanceFeet - target.distanceFeet) <= radius; }
-        }
-        return Math.abs(e.distanceFeet - target.distanceFeet) <= radius;
-      }).length;
+      const tType = action.target?.type;
+      const casterCentered = (tType === "pulse") || (tType === "aura");
+      const origin = casterCentered ? {tokenDocument: b.snap.self, distanceFeet: 0} : target;
+      const near = countWithin(b.enemies, origin, radius);
       if ( near < TUNING.support.aoeMinCluster ) continue;
+      let friendly = countWithin(b.allies.filter(a => !a.incapacitated), origin, radius);
+      // Only target-centered blasts (not caster-originated cones/fans/rays) can hit self
+      if ( (tType === "blast") && (targetRange <= radius) ) friendly += 1;
+      if ( friendly > TUNING.support.aoeMaxAllyHits ) {
+        debug("decision: AOE", action.id, `skipped — ${friendly} ally(s) in the blast`);
+        continue;
+      }
+    }
+
+    // Zero-EV skip (#21): when Crucible's attack math is computable and shows the
+    // attack cannot deal any damage (invulnerable target, or resistance >= max roll),
+    // skip it rather than burning AP swinging for 0.
+    const ev = evaluation.expectedDamage(action, target.actor);
+    if ( ev && (ev.expected <= 0) ) {
+      debug("decision: attack", action.id, "skipped — 0 expected damage against", target.actor.name);
+      continue;
     }
 
     let fit = (isMelee && (targetRange <= melee)) ? 2 : isRanged ? 2 : 1;
     if ( b.isBoss && ((action.cost?.heroism ?? 0) > 0) ) fit += 2; // spend Heroism while it lasts
     const damage = estimateDamage(action);
-    ranked.push({action, fit, damage: damage ?? -1, cost: compat.actionCost(action).action});
+    ranked.push({action, fit, damage: damage ?? -1, cost: compat.actionCost(action).action, ev});
   }
   ranked.sort((a, b2) => (b2.fit - a.fit) || (b2.damage - a.damage) || (b2.cost - a.cost));
   debug("decision: attack ranked", ranked.map(r => `${r.action.id}(${r.fit}/${r.damage})`).join(", "));
-  return ranked[0]?.action ?? null;
+  if ( !ranked.length ) return null;
+
+  // Expected value + turn planning (#6, #7): within the best fit tier, when every
+  // candidate's expected damage against THIS target is computable (defense,
+  // resistance and damage data present), pick the opening action of the best
+  // AP sequence — e.g. two 2-AP strikes beat one 4-AP swing that rarely lands,
+  // and a damage type the target resists falls behind one it does not. Any
+  // unknown keeps the legacy fit/damage/cost order rather than ranking on guesses.
+  const tier = ranked.filter(r => r.fit === ranked[0].fit);
+  if ( tier.every(r => r.ev) ) {
+    const repeatable = ranked
+      .filter(r => !evaluation.scarce(r.action))
+      .map(r => ({cost: r.cost, value: r.ev?.expected ?? 0}));
+    const first = tier.map((r, i) => ({key: i, cost: r.cost, value: r.ev.expected}));
+    const best = evaluation.planFirstAction(first, repeatable, b.ap);
+    if ( best ) {
+      const pick = tier[best.key];
+      debug("decision: EV plan", pick.action.id,
+        `(pHit ${Math.round(pick.ev.pHit * 100)}%, ev ${pick.ev.expected.toFixed(1)}, turn ${best.total.toFixed(1)})`);
+      return pick.action;
+    }
+  }
+  return ranked[0].action;
 }
 
 /** Expected damage for an attack action: the resolved damage pool (weapon or
@@ -494,6 +692,40 @@ function estimateDamage(action) {
   const bonus = action?.usage?.bonuses?.damageBonus ?? 0;
   const mult = action?.usage?.bonuses?.multiplier ?? 1;
   return Math.round((base + bonus) * mult);
+}
+
+/**
+ * How many perceived combatants stand within `radius` feet of `target` — the
+ * AOE footprint test. Measures token-to-token when both documents are known,
+ * otherwise approximates from each entry's distance to the acting actor.
+ */
+function countWithin(entries, target, radius) {
+  return entries.filter(e => {
+    if ( e === target ) return true;
+    if ( target.tokenDocument && e.tokenDocument ) {
+      try {
+        const d = compat.distanceFeet(target.tokenDocument, e.tokenDocument);
+        if ( Number.isFinite(d) ) return d <= radius;
+      } catch { /* fall through to the approximation */ }
+    }
+    return Math.abs(e.distanceFeet - target.distanceFeet) <= radius;
+  }).length;
+}
+
+/**
+ * Feet a restoration spell can reach from the caster: 0 for self-only, the
+ * declared range (plus area) for targeted heals, the area radius for
+ * caster-centred pulses/auras. Unknown shapes fail open (Infinity) so an
+ * unrecognised heal is still attempted rather than silently never cast.
+ */
+function healReachFeet(heal) {
+  const type = heal?.target?.type;
+  if ( type === "self" ) return 0;
+  const size = Number.isFinite(heal?.target?.size) ? heal.target.size : null;
+  const max = heal?.range?.maximum;
+  if ( Number.isFinite(max) && (max > 0) ) return max + (size ?? 0);
+  if ( (type === "pulse") || (type === "aura") ) return size ?? TUNING.support.aoeDefaultRadius;
+  return Infinity;
 }
 
 /** End-of-turn filler: defend if affordable, otherwise end the turn. */
@@ -518,23 +750,39 @@ function supportPlan(b) {
   const healSpells = b.spells.filter(s =>
     (compat.spellKind(s) === "heal") && !b.rejected.has(s.id) && compat.isAffordable(s, b.actor));
   if ( healSpells.length ) {
+    const heal = healSpells.sort((a, b2) => (b2.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
+    // Only allies the heal can actually reach: an out-of-range pick is rejected
+    // by the system and burns the heal for the rest of the turn, leaving a
+    // reachable second ally unhealed. Self is always reachable.
+    const reach = healReachFeet(heal);
+    const inReach = (a) => {
+      if ( a.actor === b.actor ) return true;
+      const edge = compat.edgeDistanceFeet(a.distanceFeet, a.tokenDocument, b.snap.self);
+      const d = Number.isFinite(edge) ? Math.max(edge, 0) : a.distanceFeet;
+      return d <= reach;
+    };
     const wounded = [
       ...b.allies,
       ...(b.selfHealthPct < TUNING.support.healThreshold
         ? [{actor: b.actor, healthPct: b.selfHealthPct, tokenDocument: b.snap.self, distanceFeet: 0}]
         : [])
-    ].filter(a => (a.healthPct < TUNING.support.healThreshold) && !a.incapacitated)
+    ].filter(a => (a.healthPct < TUNING.support.healThreshold) && !a.incapacitated && inReach(a))
      .sort((a, b2) => a.healthPct - b2.healthPct)[0];
     if ( wounded ) {
-      const heal = healSpells.sort((a, b2) => (b2.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
       debug("decision: support heal →", wounded.actor?.name ?? "self", `(${Math.round(wounded.healthPct * 100)}%)`);
-      return {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded};
+      // Urgency scales the heal's score: a scratch heal ranks just above
+      // buffing, a near-dead ally outranks even a kill shot (#12)
+      const T = TUNING.support.healThreshold;
+      const urgency = Math.min(Math.max((T - wounded.healthPct) / T, 0), 1);
+      return {id: "heal", score: TUNING.behavior.heal + (TUNING.behavior.healUrgency * urgency),
+        plan: {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded}};
     }
   }
 
+  const selfKey = compat.actorKey(b.actor);
   const buffSpells = b.spells.filter(s => {
     if ( compat.spellKind(s) !== "buff" ) return false;
-    if ( b.memory?.buffsUsed?.has(`${b.actor.id}:${s.id}`) ) return false;
+    if ( b.memory?.buffsUsed?.has(`${selfKey}:${s.id}`) ) return false;
     return !b.rejected.has(s.id) && compat.isAffordable(s, b.actor);
   });
   if ( buffSpells.length ) {
@@ -545,7 +793,8 @@ function supportPlan(b) {
       debug("decision: support buff", buff.id);
       // Marked as spent by the engine only after the cast actually succeeds —
       // marking it here burned the buff for the whole fight on a rejected cast
-      return {type: "attack", actionId: buff.id, label: buff.name ?? buff.id, target: null};
+      return {id: "buff", score: TUNING.behavior.buff,
+        plan: {type: "attack", actionId: buff.id, label: buff.name ?? buff.id, target: null}};
     }
   }
   return null;

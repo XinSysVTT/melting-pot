@@ -21,6 +21,7 @@ export const SETTINGS = {
   SUMMONS: "summons",
   TRACE_BUFFER: "traceBuffer",
   HIDDEN_PURSUIT: "hiddenPursuit",
+  VARIETY: "variety",
   COMBAT_END: "combatEnd",
   DEBRIEF: "debrief",
   DEBUG: "debug"
@@ -153,6 +154,16 @@ export function registerSettings() {
     config: false, // toggled from the control panel
     type: Boolean,
     default: true
+  });
+
+  game.settings.register(MODULE_ID, SETTINGS.VARIETY, {
+    name: "AI Variety",
+    hint: "How much automated combatants stray from the single best choice (0 = always the optimum, fully predictable). Sharper minds (higher intellect) stray less; options far behind the best are never picked.",
+    scope: "world",
+    config: true,
+    type: Number,
+    default: 30,
+    range: {min: 0, max: 100, step: 5}
   });
 
   game.settings.register(MODULE_ID, SETTINGS.SUMMONS, {

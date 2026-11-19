@@ -427,6 +427,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
   let verticalMoved = 0;
   let lastTargetName = null;
   let searchedThisTurn = false;
+  let cornered = false; // a routing flee found nowhere to go this turn (#9)
   const rejected = new Set(); // actions the system refused this turn — try something else
 
   // Pacing budget: never START a step whose worst-case trailing pacing cannot fit
@@ -453,7 +454,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     // Every visible enemy pins its position in the shared last-known store —
     // this is what hidden-target pursuit hunts from when sight breaks later
     noteSightings(memory, actor, snap.enemies, combat?.round ?? 0);
-    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory, focus: getFocus(combat), searched: searchedThisTurn});
+    const plan = decide(actor, snap, {budgetFeet, rejected, morale: moraleState, memory, focus: getFocus(combat), searched: searchedThisTurn, cornered});
     if ( !plan ) break;
 
     // Persistence for EVERY target-bearing plan (attack, move, flee): chase- and
@@ -462,7 +463,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     // The turn's own store is passed explicitly: re-deriving it from the
     // game.combat global here would reset the whole memory mid-round-transition
     // and write persistence into a throwaway store.
-    if ( plan.target ) {
+    if ( plan.target && (plan.reason !== "withdraw") ) {
       memoryApi.recordPlanTarget(actor, plan, memory);
     }
 
@@ -481,6 +482,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         : plan.reason === "kite" ? "Keeping my distance!"
         : plan.reason === "stand" ? "Standing up!"
         : plan.reason === "pursue" ? `Hunting for ${plan.target.actor.name}!`
+        : plan.reason === "withdraw" ? `Falling back to ${plan.target.actor.name}!`
         : `Moving in on ${plan.target.actor.name}!`);
       // Retreating creatures escape first so leaving engagement does not provoke
       // reactive strikes from the creatures they are fleeing. The precheck keeps
@@ -526,6 +528,12 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         if ( result.moved <= 0 ) {
           debug(`movement produced no progress (${result.reason}); ending move phase.`);
           budgetFeet = 0; // stop proposing moves this turn, but attacks may still fire
+          // Cornered rat (#9): a rout with nowhere to run turns and fights
+          // instead of flee-looping into the defend filler
+          if ( plan.reason === "flee" ) {
+            cornered = true;
+            announce(tokenDocument, "Cornered!");
+          }
         } else {
           feetMoved += result.moved;
           budgetFeet -= result.moved;
@@ -538,7 +546,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
           }
           // One retreat hop per turn: kiting stops to fight, fleeing has its distance —
           // running on hopped until the ACTION_CAP in the live run
-          if ( (plan.reason === "kite") || (plan.reason === "flee") ) budgetFeet = 0;
+          if ( (plan.reason === "kite") || (plan.reason === "flee") || (plan.reason === "withdraw") ) budgetFeet = 0;
           // The AI repositions physically via TokenDocument#move, bypassing the
           // system's move action — apply the stand-up that movement would grant
           if ( wasProne ) {
@@ -555,6 +563,12 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         rejected.add(plan.actionId);
         continue; // try the next filler / end the turn
       }
+      // Record synchronized charge hold only once the defend filler succeeds (#23)
+      if ( plan.chargeHold && memory ) {
+        const key = compat.actorKey(actor);
+        memory.chargeHolds ??= new Map();
+        memory.chargeHolds.set(key, (memory.chargeHolds.get(key) ?? 0) + 1);
+      }
       if ( ((tokenDocument.hidden === true) || (combatant?.hidden === true))
         && !compat.isConcealed(actor) ) {
         await compat.revealToken(tokenDocument, combatant);
@@ -563,8 +577,10 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     } else {
       const before = compat.actionPoints(actor).value;
       if ( plan.target ) {
-        recordTargetChoice(memory, actor.id, plan.target.actor.id);
-        recordLastTarget(memory, actor.id, plan.target.actor.id);
+        const selfKey = compat.actorKey(actor);
+        const targetKey = compat.actorKey(plan.target.actor);
+        recordTargetChoice(memory, selfKey, targetKey);
+        recordLastTarget(memory, selfKey, targetKey);
         lastTargetName = plan.target.actor.name;
       }
       announce(tokenDocument, plan.target ? `${plan.label ?? plan.actionId} → ${plan.target.actor.name}!` : (plan.label ?? plan.actionId));
@@ -582,34 +598,42 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         await compat.revealToken(tokenDocument, combatant);
       }
       // A self-buff counts as spent only once it actually went through
-      if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${actor.id}:${plan.actionId}`);
+      if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${compat.actorKey(actor)}:${plan.actionId}`);
       // One search per turn at a last-known position — then the filler defends
       if ( plan.actionId === "search" ) searchedThisTurn = true;
-      // Skirmisher strike-and-fade: hit, then Escape + step out of engagement
-      // before the enemy can answer, if Action Points remain
-      if ( (b0?.profile?.id === "skirmisher") && (compat.actionPoints(actor).value >= 2) && plan.target ) {
-        const escape = compat.actions(actor)?.escape;
+      // Skirmisher strike-and-fade: hit, then step out of engagement before the
+      // enemy can answer. No `escape` preamble — Crucible's escape is
+      // restraint-only (always refused here), and the AI's physical
+      // TokenDocument#move never provokes reactive strikes anyway (0.18.2). The
+      // fade is charged against the movement budget actually left this turn.
+      if ( (b0?.profile?.id === "skirmisher") && plan.target && (budgetFeet > 0) ) {
         const targetToken = plan.target.tokenDocument ?? compat.getToken(plan.target.actor);
-        const stillEngaged = targetToken
-          ? (compat.distanceFeet(tokenDocument, targetToken?.document ?? targetToken) <= (actor.system?.movement?.engagement ?? 5))
-          : false;
-        if ( escape && !rejected.has("escape") && compat.isAffordable(escape, actor)
-          && compat.canActorUseAction(actor, "escape") && stillEngaged ) {
+        const targetDoc = targetToken?.document ?? targetToken;
+        // Crucible engagement is 1 grid unit edge-to-edge, NOT movement.engagement (#18)
+        const engagementFt = compat.engagementReachFeet();
+        const edgeDist = targetDoc
+          ? compat.edgeDistanceFeet(compat.distanceFeet(tokenDocument, targetDoc), tokenDocument, targetDoc)
+          : Infinity;
+        const stillEngaged = edgeDist <= engagementFt;
+        if ( stillEngaged ) {
           announce(tokenDocument, "Strike and fade!");
-            const fade = await executePlan(actor, {type: "filler", actionId: "escape"}, {tokenDocument});
-            if ( !fade?.rejected ) {
-              actionsTaken++;
-              const step = await moveTowards(snap, {
-                type: "move",
-                target: plan.target,
-                profile: {...b0.profile, standoffPct: 0.8, prefersRanged: false},
-                reason: "kite",
-                desiredRange: (actor.system?.movement?.engagement ?? 5) * 2
-              }, Math.max(compat.turnMovementFeet(actor) - Math.round(compat.distanceFeet(tokenDocument, targetToken?.document ?? tokenDocument)), 0) || 10);
-              verticalMoved += Number(step?.verticalFt ?? 0);
-              if ( step.moved > 0 ) { feetMoved += step.moved; actionsTaken++; }
-          } else {
-            rejected.add("escape");
+          // prefersRanged routes moveTowards to the standoff (retreat) goal; the
+          // old `prefersRanged: false` picked the ENGAGE goal, so an adjacent
+          // skirmisher had nowhere closer to go and the fade never moved
+          const step = await moveTowards(snap, {
+            type: "move",
+            target: plan.target,
+            profile: {...b0.profile, standoffPct: 0.8, prefersRanged: true},
+            reason: "kite",
+            desiredRange: Math.max(engagementFt * 2, 5)
+          }, budgetFeet);
+          verticalMoved += Number(step?.verticalFt ?? 0);
+          if ( step?.moved > 0 ) {
+            feetMoved += step.moved;
+            // One retreat hop per turn (same rule as kite/flee): with budget
+            // left, the next decision step walked straight back into reach
+            budgetFeet = 0;
+            actionsTaken++;
           }
         }
       }

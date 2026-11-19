@@ -18,7 +18,14 @@ export const TUNING = {
     outnumberPenalty: 6,
     outnumberRatio: 2,    // enemies >= ratio × (allies + 1) counts as outnumbered
     regenPerRound: 4,
-    regenRadius: 30       // feet — "local" battlefield for outnumbering checks
+    regenRadius: 30,      // feet — "local" battlefield for outnumbering checks
+    // Morale v2 (#9)
+    leaderDeathPenalty: 25, // an Important / elite / boss ally falling (replaces allyDeathPenalty)
+    enemyDeathBoost: 5,   // an enemy falls
+    killBoost: 8,         // extra for the combatant credited with the kill
+    enemyRoutBoost: 4,    // an enemy breaks and runs
+    healBoost: 6,         // being healed
+    leaderAura: 3         // per round with a friendly leader within regenRadius
   },
 
   /* Targeting */
@@ -41,7 +48,15 @@ export const TUNING = {
     engagedMeleeFeet: 3,  // engaging tax inside the melee band — being engaged with your attacker is the normal state of melee, not "crowded"
     socialPenaltyCapFeet: 20, // total social tax never exceeds this many equivalent feet, however many allies pile on (≈ a 20 ft chase at the guardian's 0.4 score/ft — 8 score points, deliberately well under the 20 points a real 50 ft chase costs, so distance keeps the louder voice)
     meleeBandFeet: 10,    // "within melee band": engagement radius (5 ft) + typical melee reach (5 ft)
-    blindTargetPenalty: 30 // target behind a sight-blocking wall (no clear shot)
+    blindTargetPenalty: 30, // target behind a sight-blocking wall (no clear shot)
+    immunePenalty: 100,   // every attack in the pool deals 0 expected damage to this target (#21)
+    // Kill / threat awareness (#8)
+    killBonus: 20,        // expected turn damage covers the target's remaining health (partial bonus below that)
+    killPartialScale: 0.25, // partial kill bonus = killBonus × this × (expected / remaining) — chip damage is mostly finishWeight's job
+    threatScale: 0.5,     // score per point of the enemy's threat (best hit + damage dealt)
+    threatCap: 40,        // raw threat considered at most
+    threatDealtScale: 0.2, // threat per point of damage the enemy has dealt this combat
+    healerBonus: 8        // enemies who can heal their side
   },
 
   /* Movement */
@@ -52,6 +67,7 @@ export const TUNING = {
     commitSettleMs: 450,  // wait for Foundry's async doc commit after a partial/blocked move
     walkPacePerFoot: 50,  // extra ms per foot moved
     walkPaceMax: 2500,
+    flankBiasCells: 2.5,  // max detour (cells) an approach accepts to stand directly across from an engaged ally (#13)
     // Watchdog raced against TokenDocument#move in compat.moveTokenTo: a workflow
     // wedged at a region checkpoint never resolves (v14 pauses it there), so past
     // this budget the move counts as blocked and the turn ends instead of hanging
@@ -66,6 +82,7 @@ export const TUNING = {
     buffHurtThreshold: 0.75, // self-buff when health falls below this
     buffEngagedRadiusCells: 3, // "engaged" for buff purposes
     aoeMinCluster: 2,     // region spells need at least this many enemies in the area
+    aoeMaxAllyHits: 0,    // region spells are skipped when more allies than this stand in the area
     aoeDefaultRadius: 15  // feet, when the action doesn't declare a size
   },
 
@@ -74,6 +91,42 @@ export const TUNING = {
     crossLevelPenalty: 30,     // target-scoring penalty for an enemy on another level
     transitionArriveCells: 1.5, // how close to a level transition counts as "standing in it"
     meleeVerticalLimit: 4      // ft — beyond this, melee profiles deprioritize the target
+  },
+
+  /* Competing behaviors (#12) — decide() picks the highest-scoring proposal */
+  behavior: {
+    heal: 66,             // + healUrgency × urgency (0 at the heal threshold, 1 at 0 health): always above buff/attack
+    healUrgency: 40,
+    buff: 65,             // self-buff when hurt or engaged (above a plain attack)
+    withdraw: 75,         // tactical withdrawal (above a plain attack, below a kill shot)
+    stand: 70,            // stand up from prone (above a plain attack, below a kill shot)
+    attack: 60,
+    killShot: 30          // added when expected turn damage covers the target's remaining health
+  },
+
+  /* Tactical withdrawal (#10) */
+  withdraw: {
+    healthPct: 0.35,      // steady combatants below this health fraction fall back
+    threatFeet: 10,       // ...when an enemy is at least this close
+    marginFeet: 10,       // a "behind the line" ally must be this much farther from the enemy than us
+    refugeMinFeet: 3      // already this close to the refuge: no further withdrawal
+  },
+
+  /* Group tactics (#14) */
+  group: {
+    groupFinishBonus: 10,   // allies already on a target we can finish together this round
+    protectRadiusFeet: 10,  // an enemy this close to a vulnerable ally is "menacing" it
+    vulnerableHealthPct: 0.5, // allies below this health count as vulnerable
+    chargeLeadFeet: 20,     // a melee charger this far ahead of its lagging allies waits for them
+    maxChargeHolds: 1       // waits per combatant per combat (never a standing stalemate)
+  },
+
+  /* Controlled randomness (#11) */
+  variety: {
+    maxTemperature: 6,    // softmax temperature (score points) at 100% variety and the dullest mind
+    marginScore: 8,       // only targets within this many points of the best are ever considered
+    intellectCap: 10,     // intellect at/above which a mind is fully "sharp" (temperature floor)
+    sharpFloor: 0.25      // fraction of the temperature a sharp mind keeps
   },
 
   /* Hidden-target pursuit (M12) */

@@ -15,6 +15,7 @@ import {debug} from "./logger.js";
 
 const ATTRIBUTION_WINDOW_MS = 12000;
 const listeners = [];
+const gainListeners = [];
 const lastHealth = new Map(); // actorId → {value, max}
 
 /**
@@ -25,11 +26,28 @@ export function onPoolLoss(fn) {
   listeners.push(fn);
 }
 
+/**
+ * Register a pool-gain listener (healing / restoration), dispatched from the same
+ * single baseline as losses so consumers never read pools themselves.
+ * @param {(actor, gained: number) => void} fn
+ */
+export function onPoolGain(fn) {
+  gainListeners.push(fn);
+}
+
 export function registerAttributionHooks() {
   Hooks.on("updateActor", (actor, change) => {
     if ( !change?.system?.resources || !game.combat?.started ) return;
     const pool = activePool(actor);
-    const lost = takePoolLoss(actor, pool);
+    const delta = takePoolDelta(actor, pool);
+    if ( delta > 0 ) {
+      for ( const fn of gainListeners ) {
+        try { fn(actor, delta); }
+        catch (err) { debug("attribution gain listener failed:", err); }
+      }
+      return;
+    }
+    const lost = -delta;
     if ( lost <= 0 ) return;
     const attacker = recentHostileAttacker(actor);
     debug(`attribution: ${actor.name} lost ${lost} ${pool === actor.resources?.wounds ? "wounds" : "health"}${attacker ? ` → ${attacker.name}` : ""}`);
@@ -54,15 +72,22 @@ function activePool(actor) {
 
 function seedActor(actor) {
   const pool = activePool(actor);
-  if ( pool ) lastHealth.set(actor.id, {value: pool.value ?? 0, max: pool.max ?? 0});
+  const key = compat.actorKey(actor);
+  if ( pool && key ) lastHealth.set(key, {value: pool.value ?? 0, max: pool.max ?? 0});
 }
 
-/** Compare the pool's current value against the baseline; returns the positive loss. */
-function takePoolLoss(actor, pool) {
-  const previous = lastHealth.get(actor.id);
-  lastHealth.set(actor.id, {value: pool?.value ?? 0, max: pool?.max ?? 0});
+/** Compare the pool's current value against the baseline; returns the signed
+ *  change (negative = loss/damage, positive = gain/healing; 0 without a baseline).
+ *  Crucible reserve-pool actors count `wounds.value` UP from 0 toward `max` as
+ *  they take damage (actor-base.mjs:257), so wounds deltas are inverted (#17). */
+function takePoolDelta(actor, pool) {
+  const key = compat.actorKey(actor);
+  if ( !key ) return 0;
+  const previous = lastHealth.get(key);
+  lastHealth.set(key, {value: pool?.value ?? 0, max: pool?.max ?? 0});
   if ( !previous ) return 0;
-  return Math.max(previous.value - (pool?.value ?? 0), 0);
+  const raw = (pool?.value ?? 0) - previous.value;
+  return (pool === actor.resources?.wounds) ? -raw : raw;
 }
 
 /** The speaker of the most recent Crucible action message who is hostile to the victim. */
@@ -72,8 +97,10 @@ export function recentHostileAttacker(victim) {
     const timestamp = message.timestamp ?? message?._source?.timestamp ?? 0;
     if ( timestamp < cutoff ) break;
     if ( !message.flags?.crucible?.action ) continue;
+    const tokenId = message.speaker?.token;
+    const tokenActor = tokenId ? (canvas?.tokens?.placeables ?? []).find(p => (p.document?.id ?? p.id) === tokenId)?.actor : null;
     const attackerId = message.speaker?.actor;
-    const attacker = attackerId ? game.actors.get(attackerId) : null;
+    const attacker = tokenActor ?? (attackerId ? game.actors.get(attackerId) : null);
     if ( !attacker || (attacker === victim) ) continue;
     if ( compat.isHostileTowards(attacker, victim) ) return attacker;
   }

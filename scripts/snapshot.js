@@ -30,7 +30,16 @@ export function captureBlockState(combat) {
       const r = actor.resources?.[key];
       if ( r ) resources[key] = {value: r.value, max: r.max};
     }
-    state.push({tokenId: token.id, actorId: actor.id, x: token.x, y: token.y, resources});
+    state.push({
+      tokenId: token.id,
+      actorId: actor.id,
+      actorLink: token.actorLink !== false,
+      x: token.x,
+      y: token.y,
+      elevation: Number.isFinite(token.elevation) ? token.elevation : 0,
+      ...(token.level !== undefined ? {level: token.level} : {}),
+      resources
+    });
   }
   snapshot = {combatId: combat.id, state};
   debug(`snapshot: captured ${state.length} combatants for undo`);
@@ -45,24 +54,38 @@ export function clearSnapshot(combat) {
   if ( !combat || (snapshot?.combatId === combat.id) ) snapshot = null;
 }
 
-/** Undo: restore every captured token position and actor resource pool. */
+/** Undo: restore every captured token position, elevation/level, and actor resource pool.
+ *  Linked tokens batch-update world Actors; unlinked tokens update each synthetic
+ *  token actor directly so identical NPCs never collide or overwrite the prototype (#16). */
 export async function restoreBlockState(combat) {
   if ( !hasSnapshot(combat) ) return {restored: 0};
   const stored = snapshot;
+  const scene = combat.scene ?? game.scenes.get(combat.sceneId) ?? game.scenes.active;
   const updates = [];
-  const actorUpdates = [];
+  const linkedActorUpdates = new Map();
+  const unlinkedRestores = [];
   for ( const entry of stored.state ) {
-    updates.push({_id: entry.tokenId, x: entry.x, y: entry.y});
+    const tokenUpdate = {_id: entry.tokenId, x: entry.x, y: entry.y, elevation: entry.elevation ?? 0};
+    if ( entry.level !== undefined ) tokenUpdate.level = entry.level;
+    updates.push(tokenUpdate);
     const restore = {};
     for ( const [key, value] of Object.entries(entry.resources) ) {
       restore[`system.resources.${key}.value`] = value.value;
       restore[`system.resources.${key}.max`] = value.max;
     }
-    actorUpdates.push({_id: entry.actorId, ...restore});
+    if ( entry.actorLink === false ) {
+      unlinkedRestores.push({tokenId: entry.tokenId, restore});
+    } else if ( !linkedActorUpdates.has(entry.actorId) ) {
+      linkedActorUpdates.set(entry.actorId, {_id: entry.actorId, ...restore});
+    }
   }
-  const scene = combat.scene ?? game.scenes.get(combat.sceneId) ?? game.scenes.active;
   if ( updates.length ) await scene.updateEmbeddedDocuments("Token", updates);
-  if ( actorUpdates.length ) await Actor.updateDocuments(actorUpdates);
+  if ( linkedActorUpdates.size ) await Actor.updateDocuments([...linkedActorUpdates.values()]);
+  for ( const {tokenId, restore} of unlinkedRestores ) {
+    const tokDoc = scene?.tokens?.get?.(tokenId)
+      ?? (canvas?.tokens?.placeables ?? []).find(p => (p.document?.id ?? p.id) === tokenId)?.document;
+    if ( tokDoc?.actor?.update ) await tokDoc.actor.update(restore);
+  }
   log(`snapshot: restored ${stored.state.length} combatants (undo)`);
   snapshot = null;
   return {restored: stored.state.length};
