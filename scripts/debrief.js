@@ -20,11 +20,41 @@ function currentLedger() {
   return ledger;
 }
 
+function isActiveGM() {
+  if ( !game.user?.isGM ) return false;
+  const activeGM = game.users?.activeGM;
+  return activeGM ? activeGM.isSelf === true : true;
+}
+
+function escapeHTML(value) {
+  const s = String(value ?? "");
+  if ( typeof globalThis.foundry?.utils?.escapeHTML === "function" ) {
+    return globalThis.foundry.utils.escapeHTML(s);
+  }
+  return s.replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  })[ch]);
+}
+
 export function registerDebriefHooks() {
-  onPoolLoss((actor, lost, attacker) => _track(actor, lost, attacker));
+  Hooks.on("combatStart", (combat) => {
+    if ( !isActiveGM() || !combat?.id ) return;
+    ledger = {combatId: combat.id, damageDealt: new Map(), kills: []};
+  });
+  onPoolLoss((actor, lost, attacker) => {
+    if ( !isActiveGM() ) return;
+    _track(actor, lost, attacker);
+  });
   Hooks.on("deleteCombat", (combat) => {
-    if ( getSetting(SETTINGS.DEBRIEF) ) _whisperDebrief(combat);
+    if ( !isActiveGM() ) return;
+    if ( combat?.id && ledger.combatId && (ledger.combatId !== combat.id) ) return;
+    if ( !ledger.combatId && !combat?.started ) return;
+    const snapshot = ledger;
     ledger = {combatId: null, damageDealt: new Map(), kills: []};
+    if ( getSetting(SETTINGS.DEBRIEF) ) {
+      _whisperDebrief(combat, snapshot).catch(err =>
+        console.warn("[melting-pot] debrief whisper failed:", err));
+    }
   });
 }
 
@@ -43,18 +73,17 @@ function _track(actor, lost, attacker) {
   }
 }
 
-async function _whisperDebrief(combat) {
-  const book = ledger;
+async function _whisperDebrief(combat, book = ledger) {
   const automated = [...book.damageDealt.values()].sort((a, b) => b.total - a.total);
   const lines = [];
   if ( automated.length ) {
     const [mvp] = automated;
-    lines.push(`🏆 Damage MVP: <b>${mvp.name}</b> — ${mvp.total} damage dealt.`);
-    lines.push(automated.slice(1, 4).map(e => `${e.name}: ${e.total}`).join(" · ") || "");
+    lines.push(`🏆 Damage MVP: <b>${escapeHTML(mvp.name)}</b> — ${mvp.total} damage dealt.`);
+    lines.push(automated.slice(1, 4).map(e => `${escapeHTML(e.name)}: ${e.total}`).join(" · ") || "");
   } else {
     lines.push("No automated damage was dealt.");
   }
-  if ( book.kills.length ) lines.push(`☠ Down at combat end: ${book.kills.map(k => k.name).join(", ")}.`);
+  if ( book.kills.length ) lines.push(`☠ Down at combat end: ${book.kills.map(k => escapeHTML(k.name)).join(", ")}.`);
   lines.push(`Rounds: ${combat?.round ?? "?"}.`);
   const content = `<p><b>Melting Pot — combat debrief</b></p>` + lines.filter(Boolean).map(l => `<p>${l}</p>`).join("");
   const gmIds = game.users.filter(u => u.isGM).map(u => u.id);

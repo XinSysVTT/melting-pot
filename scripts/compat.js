@@ -401,8 +401,9 @@ function sceneActors() {
  * @returns {Array<{uuid: string, name: string, shapes: object[], sources: string[]}>}
  */
 export function regionThreats() {
-  const regions = canvas.scene?.regions ?? [];
-  if ( !regions?.length ) return [];
+  const regions = canvas.scene?.regions;
+  const count = regions?.size ?? regions?.length ?? 0;
+  if ( !count ) return [];
   const spellRefs = new Map(); // region uuid → effect labels
   for ( const actor of sceneActors() ) {
     for ( const effect of actor?.effects ?? [] ) {
@@ -415,7 +416,7 @@ export function regionThreats() {
   }
   const threats = [];
   for ( const region of regions ) {
-    const shapes = region.shapes ?? [];
+    const shapes = Array.isArray(region.shapes) ? region.shapes : [...(region.shapes ?? [])];
     if ( !shapes.length ) continue;
     const sources = [...(spellRefs.get(String(region.uuid)) ?? [])];
     for ( const behavior of region.behaviors ?? [] ) {
@@ -589,35 +590,80 @@ export function equippedWeapons(actor) {
   return weapons.filter(w => w?.system?.equipped && !w?.system?.dropped);
 }
 
+function hasActionTag(action, tag) {
+  const tags = action?.tags;
+  return (tags?.has?.(tag) === true) || (Array.isArray(tags) && tags.includes(tag));
+}
+
 /**
- * Castable spell actions for this actor: one CrucibleSpellAction per known iconic
- * spell composition. Spell actions are NOT part of actor.actions — the system builds
- * them on demand for "spell.*" ids (see CrucibleActor.macroAction).
- * @returns {CrucibleSpellAction[]}
+ * Castable spell actions for this actor.
+ * In Crucible 0.11.3+, iconic spell items are already registered and bound on
+ * `actor.actions[action.id]` (preserving hook IDs, `parent`/item references, and
+ * restoration tags). Prefer those bound actions directly; only synthesize a
+ * `CrucibleSpellAction` when a known iconic spell is not present in `actor.actions`
+ * (e.g. composed spellcraft or older 0.10.x / mock actors).
+ * @returns {CrucibleAction[]}
  */
 export function spellActions(actor) {
+  const boundMap = actor?.actions ?? {};
   const SpellAction = game.system?.api?.models?.CrucibleSpellAction;
   const grimoire = actor?.grimoire ?? actor?.system?.grimoire;
-  if ( !SpellAction || !grimoire?.iconicSpells ) return [];
-  // Component references may be lowercase id strings or resolved config objects with .id
-  const part = (v) => (typeof v === "string" ? v : (v?.id ?? "none")).toLowerCase();
-  const composed = SpellAction.COMPOSITION_STATES?.COMPOSED ?? "composed";
   const actions = [];
+  const seen = new Set();
+
+  // 1. Collect iconic/spell actions already bound onto actor.actions by Crucible 0.11+
+  for ( const bound of Object.values(boundMap) ) {
+    if ( !bound?.id || seen.has(bound.id) ) continue;
+    if ( bound.item?.system?.isKnown === false ) continue;
+    if ( (bound.id === "counterspell") || hasActionTag(bound, "reaction") || hasActionTag(bound, "noncombat") ) continue;
+    const isSpellBound = bound.isIconic === true || bound.isComposed === true
+      || hasActionTag(bound, "iconicSpell") || hasActionTag(bound, "spell")
+      || bound.item?.type === "spell";
+    if ( !isSpellBound ) continue;
+    if ( !bound.mpKind ) bound.mpKind = spellKind(bound);
+    actions.push(bound);
+    seen.add(bound.id);
+  }
+
+  // 2. Inspect grimoire.iconicSpells: reuse bound actions when present, otherwise synthesize
+  if ( !grimoire?.iconicSpells ) return actions;
+  const componentId = (v) => {
+    const raw = typeof v === "string" ? v : (v?.id ?? "");
+    const lower = raw.toLowerCase();
+    return lower === "none" ? "" : lower;
+  };
+  const composed = SpellAction?.COMPOSITION_STATES?.COMPOSED ?? "composed";
   for ( const spell of grimoire.iconicSpells ) {
     if ( spell.system?.isKnown === false ) continue;
     for ( const a of spell.system?.actions ?? [] ) {
-      const rune = part(a.rune);
-      const gesture = part(a.gesture);
-      const inflection = part(a.inflection);
-      const id = `spell.${rune}.${gesture}.${inflection}`;
+      if ( a?.id && boundMap[a.id] ) {
+        if ( !seen.has(a.id) ) {
+          const bound = boundMap[a.id];
+          if ( !bound.mpKind ) bound.mpKind = spellKind(bound);
+          actions.push(bound);
+          seen.add(a.id);
+        }
+        continue;
+      }
+      if ( !SpellAction ) continue;
+      const rune = componentId(a.rune);
+      const gesture = componentId(a.gesture);
+      const inflection = componentId(a.inflection);
+      const id = `spell.${rune || "none"}.${gesture || "none"}.${inflection || "none"}`;
+      if ( seen.has(id) ) continue;
       try {
-        // Construct with the spell's own action data — fromId alone under-configures
-        // (no healing flag, wrong target/cost). Each action carries its mpKind.
-        const data = { ...a, id, rune, gesture, inflection, composition: composed, tags: [...(a.tags ?? []), "spell", "iconicSpell"] };
-        const action = new SpellAction(data, { actor });
-        const isHeal = a.damage?.restoration === true;
+        const src = typeof a.toObject === "function" ? a.toObject(false) : {...a};
+        const rawTags = Array.isArray(src.tags) ? src.tags : [...(src.tags ?? [])];
+        const tags = [...new Set([...rawTags, "spell", "iconicSpell"])];
+        const data = {...src, id, rune, gesture, inflection, composition: composed, tags};
+        const action = new SpellAction(data, {actor, parent: spell.system ?? spell});
+        const isHeal = a.damage?.restoration === true
+          || action.usage?.restoration === true
+          || hasActionTag(action, "healing")
+          || hasActionTag(action, "rallying");
         action.mpKind = isHeal ? "heal" : spellKind(action);
         actions.push(action);
+        seen.add(id);
       } catch (err) {
         console.warn(`[melting-pot] could not build spell action ${id}:`, err);
       }
@@ -649,18 +695,27 @@ export function canActorUseAction(actor, actionId) {
  * Handles "spell.*" ids, which are constructed on demand instead of registry lookups.
  */
 export async function useAction(actor, actionId, {tokenDocument = null, forcedTargets = []} = {}) {
-  let action;
-  if ( actionId.startsWith("spell.") ) {
-    action = spellActions(actor).find(a => a.id === actionId);
-    if ( !action ) throw new Error(`Spell action "${actionId}" is not available on actor "${actor?.name}"`);
-  } else {
-    action = actor?.actions?.[actionId];
-    if ( !action ) throw new Error(`Action "${actionId}" does not exist on actor "${actor?.name}"`);
+  let action = actor?.actions?.[actionId] ?? null;
+  let isSyntheticSpell = false;
+  if ( !action && actionId.startsWith("spell.") ) {
+    action = spellActions(actor).find(a => a.id === actionId) ?? null;
+    isSyntheticSpell = !!action;
+  }
+  if ( !action ) {
+    const kind = actionId.startsWith("spell.") ? "Spell action" : "Action";
+    throw new Error(`${kind} "${actionId}" is not available on actor "${actor?.name}"`);
+  }
+  // Crucible 0.11.3 CrucibleCounterspellAction starts at composition=NONE (0) and
+  // throws CannotUseNotComposed when invoked with {dialog: false} unless composed (2) (#38).
+  const composedState = game.system?.api?.models?.CrucibleSpellAction?.COMPOSITION_STATES?.COMPOSED ?? 2;
+  if ( (actionId === "counterspell") && (typeof action.clone === "function") && (action.composition !== composedState) ) {
+    action = action.clone({composition: composedState});
+    isSyntheticSpell = true;
   }
   const previous = action.usage?.forcedTargets;
   if ( action.usage ) action.usage.forcedTargets = forcedTargets;
   try {
-    if ( actionId.startsWith("spell.") ) {
+    if ( isSyntheticSpell ) {
       return await action.use({dialog: false, token: tokenDocument});
     }
     if ( typeof actor?.useAction === "function" ) {
@@ -709,7 +764,8 @@ export function spellKind(action) {
   if ( !action ) return "other";
   if ( action.target?.type === "summon" || action.summon?.actorUuid ) return "summon";
   const usage = action.usage ?? {};
-  if ( usage.restoration || action.damage?.restoration === true ) return "heal";
+  if ( usage.restoration || action.damage?.restoration === true
+    || hasActionTag(action, "healing") || hasActionTag(action, "rallying") ) return "heal";
   const targetCfg = globalThis.SYSTEM?.ACTION?.TARGET_TYPES?.[action.target?.type];
   if ( targetCfg?.region ) return "region";
   if ( action.target?.type === "self" ) return "buff";

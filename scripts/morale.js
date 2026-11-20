@@ -87,7 +87,14 @@ function transitionDisposition(previous, level) {
   }
 }
 
+function isActiveGM() {
+  if ( !game.user?.isGM ) return false;
+  const activeGM = game.users?.activeGM;
+  return activeGM ? activeGM.isSelf === true : true;
+}
+
 async function adjust(actor, delta, reason, combatRef = null) {
+  if ( !isActiveGM() || !moraleEnabled() ) return;
   const combat = combatRef ?? game.combat;
   if ( !combat?.started || isImmune(actor) ) return;
   // Key the state against the combat the caller holds — the game.combat global
@@ -147,20 +154,24 @@ export function registerMoraleHooks() {
   // Damage → nerve loss is dispatched by attribution.js; the attacker is
   // remembered so a later death can credit the killer (#9)
   onPoolLoss((actor, lost, attacker) => {
+    if ( !isActiveGM() ) return;
     if ( attacker ) lastAttacker.set(compat.actorKey(actor), compat.actorKey(attacker));
-    return _trackDamage(actor, lost);
+    _trackDamage(actor, lost).catch(err => debug("morale _trackDamage failed:", err));
   });
   // Being healed steadies the nerve (#9)
-  onPoolGain((actor, gained) => _trackHeal(actor, gained));
+  onPoolGain((actor, gained) => {
+    if ( !isActiveGM() ) return;
+    _trackHeal(actor, gained).catch(err => debug("morale _trackHeal failed:", err));
+  });
   Hooks.on("updateActor", (actor) => {
-    if ( !game.combat?.started ) return;
-    _trackDeath(actor);
+    if ( !isActiveGM() || !game.combat?.started ) return;
+    _trackDeath(actor).catch(err => debug("morale _trackDeath failed:", err));
   });
   // Per-round adjustments at turn boundaries
   Hooks.on("updateCombat", (combat, change) => {
-    if ( combat?.started !== true ) return;
+    if ( !isActiveGM() || (combat?.started !== true) ) return;
     if ( !("turn" in change) && !("round" in change) ) return;
-    _perRoundAdjustments(combat);
+    _perRoundAdjustments(combat).catch(err => debug("morale _perRoundAdjustments failed:", err));
   });
   Hooks.on("deleteCombat", (combat) => {
     // Morale flags are combat-keyed; they reset naturally on the next combat read
@@ -173,7 +184,7 @@ export function registerMoraleHooks() {
  * Reserve-pool actors (heroes, Important adversaries) measure damage in wounds —
  * losing health is just losing stamina, not nerve. */
 async function _trackDamage(actor, lost) {
-  if ( !actor?.resources || !(lost > 0) ) return;
+  if ( !actor?.resources || !(lost > 0) || !isOptedInListener(actor) ) return;
   const reserve = actor.system?.usesReserveResources === true;
   const pool = reserve ? actor.resources.wounds : actor.resources.health;
   const poolMax = pool?.max ?? 0;

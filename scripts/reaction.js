@@ -58,8 +58,14 @@ function centerAt(doc, x, y) {
   return {x: x + halfW, y: y + halfH};
 }
 
+function isActiveGM() {
+  if ( !game.user?.isGM ) return false;
+  const activeGM = game.users?.activeGM;
+  return activeGM ? activeGM.isSelf === true : true;
+}
+
 async function _onTokenMoved(doc, change) {
-  if ( !getSetting(SETTINGS.ENABLE) || !game.user.isGM ) return;
+  if ( !getSetting(SETTINGS.ENABLE) || !isActiveGM() ) return;
   // Track both top-left (for race-safe partial change deltas) and center (for
   // distanceFeetFromPoint against watcherDoc.center) (#18).
   const previous = lastPositions.get(doc.id);
@@ -136,7 +142,7 @@ async function _attemptReactiveStrike(watcher, watcherDoc, mover) {
  *  - `gallowsHumor` when a friendly ally critically fails a roll.
  */
 async function _onActionMessage(message) {
-  if ( !getSetting(SETTINGS.ENABLE) || !game.user.isGM ) return;
+  if ( !getSetting(SETTINGS.ENABLE) || !isActiveGM() ) return;
   if ( game.combat?.started !== true ) return;
   const actionFlag = message?.flags?.crucible?.action;
   if ( !actionFlag ) return;
@@ -150,18 +156,22 @@ async function _onActionMessage(message) {
 
   const actionId = typeof actionFlag === "string" ? actionFlag : (actionFlag.id ?? "");
   const hasTag = (tags, tag) => (tags?.has?.(tag) === true) || (tags?.includes?.(tag) === true);
-  // Never trigger a reaction off another reaction message (#33)
-  if ( ["reactiveStrike", "spellcatch", "gallowsHumor"].includes(actionId) || hasTag(actionFlag.tags, "reaction") ) return;
+  // Never trigger a reaction off another reaction message (#33, #38)
+  if ( ["reactiveStrike", "counterspell", "spellcatch", "gallowsHumor"].includes(actionId) || hasTag(actionFlag.tags, "reaction") ) return;
 
-  const isSpell = actionId.startsWith("spell.") || hasTag(actionFlag.tags, "spell");
+  const isSpell = actionId.startsWith("spell.") || hasTag(actionFlag.tags, "spell")
+    || hasTag(actionFlag.tags, "iconicSpell") || hasTag(actionFlag.tags, "composed");
   const isCritFail = (message.rolls ?? []).some(r => r?.isCriticalFailure === true);
   const D = CONST.TOKEN_DISPOSITIONS;
   const reach = compat.engagementReachFeet();
 
-  // Extract all target ids/uuids from message flags if present
+  // Extract all target ids/uuids from message flags if present.
+  // Crucible 0.11.3 serializeUsage() stores {actor: uuid, token: uuid} in flags.crucible.targets (#38).
   const targetIds = new Set(
-    (actionFlag.targets ?? message.flags?.crucible?.targets ?? [])
-      .flatMap(t => (typeof t === "string" ? [t] : [t?.id, t?.uuid, t?.actorId, t?.actorUuid, t?.tokenId, t?.tokenUuid]))
+    (message.flags?.crucible?.targets ?? actionFlag.targets ?? [])
+      .flatMap(t => (typeof t === "string"
+        ? [t]
+        : [t?.actor, t?.token, t?.id, t?.uuid, t?.actorId, t?.actorUuid, t?.tokenId, t?.tokenUuid]))
       .filter(Boolean)
   );
 
@@ -173,10 +183,14 @@ async function _onActionMessage(message) {
 
     const disp = compat.dispositionTowards(watcher, speaker);
     if ( isSpell && (disp === D.HOSTILE) ) {
-      // 1. spellcatch when targeted by a hostile spell
-      const targeted = targetIds.has(doc.id) || targetIds.has(watcher.id) || targetIds.has(watcher.uuid);
-      if ( targeted && compat.actions(watcher)?.spellcatch ) {
-        await _attemptReaction(watcher, doc, "spellcatch", [speaker]);
+      // 1. counterspell (Crucible 0.11.3) when targeted by a hostile spell
+      const targeted = targetIds.has(doc.id) || targetIds.has(doc.uuid)
+        || targetIds.has(watcher.id) || targetIds.has(watcher.uuid);
+      const watcherActions = compat.actions(watcher);
+      const counterId = watcherActions?.counterspell ? "counterspell"
+        : (watcherActions?.spellcatch ? "spellcatch" : null);
+      if ( targeted && counterId ) {
+        await _attemptReaction(watcher, doc, counterId, [speaker]);
       }
       // 2. Inquisitor reactiveStrike against spellcasting in engagement
       const hasInquisitor = watcher.talentIds?.has?.("inquisitor000000")

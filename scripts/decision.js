@@ -32,7 +32,7 @@ import {debug} from "./logger.js";
 /** Universal actions the MVP deliberately never invokes. */
 const UNSUPPORTED = new Set([
   "move", "fall", "search", "rest", "reload", "delay",
-  "escape", "reactiveStrike", "throwWeapon", "investiture", "summon"
+  "escape", "reactiveStrike", "counterspell", "throwWeapon", "investiture", "summon"
 ]);
 
 /** Feet within which a non-ranged attack is considered in range (adjacent-ish). */
@@ -62,8 +62,14 @@ function buildBehaviorContext(actor, snap, ctx) {
   const ap = compat.actionPoints(actor).value;
   const registryActions = Object.values(compat.actions(actor) ?? {});
   const spells = compat.spellActions(actor);
-  // The offensive pool: registry actions (weapons, talents) + composed spell actions
-  const allOffensive = [...registryActions, ...spells];
+  // The offensive pool: registry actions (weapons, talents, bound iconic spells) + synthesized spell actions, deduplicated by id
+  const seenIds = new Set();
+  const allOffensive = [];
+  for ( const a of [...registryActions, ...spells] ) {
+    if ( !a?.id || seenIds.has(a.id) ) continue;
+    seenIds.add(a.id);
+    allOffensive.push(a);
+  }
   const attackPool = allOffensive.filter(a =>
     compat.isAttackAction(a) && !UNSUPPORTED.has(a.id) && !(ctx.rejected ?? new Set()).has(a.id) && compat.isAffordable(a, actor));
   if ( !attackPool.length && allOffensive.length ) {
