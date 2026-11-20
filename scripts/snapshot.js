@@ -7,24 +7,26 @@
  * One snapshot per combat; cleared when the combat ends.
  */
 import {MODULE_ID} from "./settings.js";
+import * as compat from "./compat.js";
 import {debug, log} from "./logger.js";
 
 /** The stored snapshot for the current combat. */
 let snapshot = null;
 
-// Morale/nerve is deliberately NOT tracked here — it is an actor flag, and Undo
-// restores positions and resource pools, not nerve state.
-const TRACKED_RESOURCES = ["health", "wounds", "madness", "action", "focus", "heroism"];
+// Crucible's `resources.morale` pool IS restored here (#41); Melting Pot's own
+// nerve flag (`flags.melting-pot.moraleState`) is not.
+const TRACKED_RESOURCES = ["health", "wounds", "morale", "madness", "action", "focus", "heroism"];
 
-/** Capture positions and resource pools for all combatants. */
+/** Capture positions and resource pools for all combatants (including group members, #44). */
 export function captureBlockState(combat) {
   if ( !combat?.started ) return null;
   if ( snapshot && (snapshot.combatId === combat.id) ) return snapshot; // already have one
   const state = [];
-  for ( const combatant of combat.combatants ) {
-    const token = combatant.token;
-    const actor = combatant.actor;
-    if ( !token || !actor ) continue;
+  const seenTokens = new Set();
+  const pushEntry = (token, actor) => {
+    if ( !token || !actor ) return;
+    if ( token.id && seenTokens.has(token.id) ) return;
+    if ( token.id ) seenTokens.add(token.id);
     const resources = {};
     for ( const key of TRACKED_RESOURCES ) {
       const r = actor.resources?.[key];
@@ -40,6 +42,17 @@ export function captureBlockState(combat) {
       ...(token.level !== undefined ? {level: token.level} : {}),
       resources
     });
+  };
+  for ( const combatant of combat.combatants ) {
+    const actor = combatant.actor;
+    if ( !actor ) continue;
+    if ( actor.type === "group" ) {
+      for ( const entry of compat.groupMemberEntries(actor, {combat}) ?? [] ) {
+        pushEntry(entry.tokenDocument, entry.actor);
+      }
+      continue;
+    }
+    pushEntry(combatant.token, actor);
   }
   snapshot = {combatId: combat.id, state};
   debug(`snapshot: captured ${state.length} combatants for undo`);
@@ -47,7 +60,7 @@ export function captureBlockState(combat) {
 }
 
 export function hasSnapshot(combat) {
-  return !!snapshot && (!combat || snapshot.combatId === combat.id);
+  return !!snapshot && !!combat && (snapshot.combatId === combat.id);
 }
 
 export function clearSnapshot(combat) {

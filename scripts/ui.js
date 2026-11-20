@@ -9,7 +9,7 @@ import {isOptedIn, setOptIn, archetypeOverride, setArchetypeOverride, moraleOver
 import {ARCHETYPES, inferenceLine} from "./archetypes.js";
 import {getFocus, setFocus, clearFocus, focusName} from "./focus.js";
 import {hasSnapshot, restoreBlockState} from "./snapshot.js";
-import {maybeAutomateTurn} from "./engine.js";
+import {enqueueAutomateTurn} from "./engine.js";
 import {log} from "./logger.js";
 
 /** Map legacy boolean lethalGuard values to the new string mode. */
@@ -109,7 +109,7 @@ function ensurePanelClass() {
       log("configuration saved");
       this.render({force: true});
       if ( game.combat?.started && getSetting(SETTINGS.ENABLE) ) {
-        await maybeAutomateTurn(game.combat, "panelSave");
+        await enqueueAutomateTurn(game.combat, "panelSave");
       }
     }
 
@@ -152,7 +152,7 @@ function ensurePanelClass() {
       log("master switch →", next);
       this.render({force: true});
       if ( next && game.combat?.started ) {
-        await maybeAutomateTurn(game.combat, "panelToggleMaster");
+        await enqueueAutomateTurn(game.combat, "panelToggleMaster");
       }
     }
 
@@ -281,7 +281,7 @@ export async function automateAllActors(mode = "all") {
   if ( (mode === "all") || (mode === "hostiles") ) {
     if ( !getSetting(SETTINGS.ENABLE) ) await setSetting(SETTINGS.ENABLE, true);
     if ( game.combat?.started ) {
-      await maybeAutomateTurn(game.combat, `panel:${mode}`);
+      await enqueueAutomateTurn(game.combat, `panel:${mode}`);
     }
   }
   log(`bulk automation (${mode}) → ${count} actor(s)`);

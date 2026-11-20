@@ -18,7 +18,7 @@ import {stateFor, DISPOSITIONS} from "./morale.js";
 import {resolveArchetype} from "./archetypes.js";
 import {getMemory, recordTargetChoice, recordLastTarget, noteSightings} from "./memory.js";
 import * as memoryApi from "./memory.js"; // local `memory` shadows the namespace inside runTurn
-import {captureBlockState} from "./snapshot.js";
+import {captureBlockState, clearSnapshot} from "./snapshot.js";
 import {recordTurn as recordTrace} from "./trace.js";
 import {newTurn as newDialogueTurn, say as sayLine, announce} from "./dialogue.js";
 import {getFocus, clearFocus} from "./focus.js";
@@ -82,22 +82,41 @@ export function registerEngineHooks() {
     _enqueue("combatTurnChange", () => maybeAutomateTurn(combat, "combatTurnChange"));
   });
   Hooks.on("deleteCombat", (combat) => {
-    _activeTurns.clear();
-    if ( combat?.id ) _endedCombats.delete(combat.id);
+    if ( combat?.id ) {
+      for ( const key of _activeTurns ) {
+        if ( key.startsWith(`${combat.id}:`) ) _activeTurns.delete(key);
+      }
+      _endedCombats.delete(combat.id);
+    } else {
+      _activeTurns.clear();
+    }
+    clearSnapshot(combat);
   });
   Hooks.on("updateCombatant", (combatant) => {
     const combat = combatant?.combat ?? game.combat;
-    if ( combat?.started && game.user.isGM ) {
+    if ( combat?.started && game.user.isGM && isCombatEncounter(combat) ) {
       _enqueue("combatEndCheck:combatant", () => checkCombatEnd(combat));
     }
   });
   Hooks.on("updateActor", (actor) => {
     const combat = game.combat;
-    if ( !combat?.started || !game.user.isGM ) return;
-    if ( (combat.combatants ?? []).some(c => c.actor?.id === actor.id) ) {
+    if ( !combat?.started || !game.user.isGM || !isCombatEncounter(combat) ) return;
+    const inCombat = (combat.combatants ?? []).some(c => {
+      if ( c.actor?.id === actor.id ) return true;
+      if ( c.actor?.type === "group" ) {
+        return (compat.groupMembers(c.actor) ?? []).some(m => m.id === actor.id);
+      }
+      return false;
+    });
+    if ( inCombat ) {
       _enqueue("combatEndCheck:actor", () => checkCombatEnd(combat));
     }
   });
+}
+
+/** Crucible 0.11.3 defines Combat subtypes: "combat", "exploration", and "social" (#41). */
+function isCombatEncounter(combat) {
+  return !combat?.type || (combat.type === "combat");
 }
 
 function _enqueue(label, fn) {
@@ -107,15 +126,21 @@ function _enqueue(label, fn) {
   return _boundaryChain;
 }
 
+/** Queue a turn automation check on the serialized boundary chain (used by UI / API, #43). */
+export function enqueueAutomateTurn(combat, source = "manual", options = {}) {
+  return _enqueue(source, () => maybeAutomateTurn(combat, source, options));
+}
+
 /**
  * GM override: play the current combatant's turn right now, regardless of its
- * opt-in flag (keybinding / panel action). Skips only active-player owners.
+ * opt-in flag (keybinding / panel action). Routed through the serialized boundary
+ * chain with full timeout, lock, error handling, and group expansion (#43).
  * @returns {Promise<void>}
  */
 export async function forceAutomateCurrentTurn() {
   if ( !game.user.isGM ) return;
   const combat = game.combat;
-  if ( combat?.started !== true ) return;
+  if ( (combat?.started !== true) || !isCombatEncounter(combat) ) return;
   const combatant = combat.combatant;
   const actor = combatant?.actor;
   if ( !actor ) return;
@@ -123,8 +148,7 @@ export async function forceAutomateCurrentTurn() {
     ui.notifications.warn(game.i18n.format("NOTIFY.ActiveOwner", {name: actor.name}));
     return;
   }
-  captureBlockState(combat);
-  await runTurn(actor, combatant);
+  await enqueueAutomateTurn(combat, "forceAutomate", {force: true});
 }
 
 /* -------------------------------------------- */
@@ -140,27 +164,44 @@ export async function forceAutomateCurrentTurn() {
  * @returns {{outcome: "victory"|"defeat"|"draw", winner: "friendlies"|"hostiles"|null, aliveFriendly: number, aliveHostile: number, round: number|null}|null}
  */
 export function evaluateCombatEnd(combat) {
-  if ( !combat?.started || !combat?.combatants ) return null;
+  if ( !combat?.started || !combat?.combatants || !isCombatEncounter(combat) ) return null;
   const D = CONST.TOKEN_DISPOSITIONS;
   let totalFriendly = 0;
   let totalHostile = 0;
   let aliveFriendly = 0;
   let aliveHostile = 0;
+  const countedKeys = new Set();
 
-  for ( const c of combat.combatants ) {
-    const actor = c?.actor;
-    if ( !actor || (actor.type === "group") ) continue;
-    const disp = c.token?.disposition
+  const tally = (actor, tokenDoc, defeated) => {
+    const key = tokenDoc?.id ?? compat.actorKey(actor);
+    if ( key && countedKeys.has(key) ) return;
+    if ( key ) countedKeys.add(key);
+    const disp = tokenDoc?.disposition
       ?? actor.getDisposition?.()
       ?? actor.prototypeToken?.disposition
       ?? D.NEUTRAL;
-    const alive = !c.isDefeated && !compat.isDead(actor) && !compat.isIncapacitated(actor);
+    const alive = !defeated && !compat.isDead(actor) && !compat.isIncapacitated(actor);
     if ( disp === D.FRIENDLY ) {
       totalFriendly++;
       if ( alive ) aliveFriendly++;
     } else if ( disp === D.HOSTILE ) {
       totalHostile++;
       if ( alive ) aliveHostile++;
+    }
+  };
+
+  // Count non-group combatants first so group expansion skips members with their own entry (#44)
+  const groups = [];
+  for ( const c of combat.combatants ) {
+    const actor = c?.actor;
+    if ( !actor ) continue;
+    if ( actor.type === "group" ) { groups.push(c); continue; }
+    tally(actor, c.token, c.isDefeated);
+  }
+  for ( const gc of groups ) {
+    const entries = compat.groupMemberEntries(gc.actor, {combat}) ?? [];
+    for ( const entry of entries ) {
+      tally(entry.actor, entry.tokenDocument, gc.isDefeated);
     }
   }
 
@@ -229,10 +270,11 @@ export async function checkCombatEnd(combat) {
  * Play the current combatant's turn when automation applies. Also exported for
  * unit tests, which drive it directly against mocked combats.
  */
-export async function maybeAutomateTurn(combat, source) {
+export async function maybeAutomateTurn(combat, source, {force = false} = {}) {
   debug(`trigger ${source}: combatant=${combat?.combatant?.name ?? "none"} enabled=${getSetting(SETTINGS.ENABLE)} paused=${game.paused}`);
-  if ( !getSetting(SETTINGS.ENABLE) ) return;
+  if ( !force && !getSetting(SETTINGS.ENABLE) ) return;
   if ( !game.user.isGM || game.paused ) return;
+  if ( !isCombatEncounter(combat) ) return;
 
   const combatant = combat?.combatant;
   const actor = combatant?.actor;
@@ -245,25 +287,25 @@ export async function maybeAutomateTurn(combat, source) {
   // round:null rows, and a degenerate lock key re-ran the same logical turn).
   if ( !Number.isFinite(combat.round) || (combat.turn == null) ) return;
 
-  if ( !isOptedIn(actor) ) { _autoSkips = 0; return; } // a live (non-corpse) turn resets the skip streak
-  // Group actors (#35, M16): expand into living, non-player-controlled members
-  // that have an active token on the scene and do not already have their own
-  // non-defeated combatant entry (avoiding double-acting). An empty group falls
-  // through to the AUTOCYCLE skip-and-advance path so the tracker never stalls.
+  if ( !force && !isOptedIn(actor) ) { _autoSkips = 0; return; } // a live (non-corpse) turn resets the skip streak
+  // Group actors (#35, #44): expand into concrete scene {actor, tokenDocument} pairs
+  // (preserving synthetic token actors for unlinked tokens) that are living, non-player-
+  // controlled, and do not already have their own non-defeated combatant entry.
   const isGroup = actor.type === "group";
   const ownCombatantKeys = isGroup
     ? new Set((combat.combatants ?? [])
       .filter(c => c && !c.isDefeated && c.actor && (c.actor !== actor))
-      .map(c => compat.actorKey(c.actor)))
+      .flatMap(c => [c.token?.id, compat.actorKey(c.actor)].filter(Boolean)))
     : null;
   const hasActivePlayerOwner = (m) => (game.users ?? []).some(u =>
     u?.active && !u.isGM && (m.testUserPermission?.(u, "OWNER") === true));
   const groupMemberList = isGroup
-    ? (compat.groupMembers(actor) ?? []).filter(m =>
-      m && !compat.isDead(m) && !compat.isIncapacitated(m)
-      && compat.getTokenDocument(m)
-      && !hasActivePlayerOwner(m)
-      && !ownCombatantKeys.has(compat.actorKey(m)))
+    ? (compat.groupMemberEntries(actor, {combat}) ?? []).filter(entry =>
+      entry?.actor && entry.tokenDocument
+      && !compat.isDead(entry.actor) && !compat.isIncapacitated(entry.actor)
+      && !hasActivePlayerOwner(entry.actor)
+      && !ownCombatantKeys.has(entry.tokenDocument.id)
+      && !ownCombatantKeys.has(compat.actorKey(entry.actor)))
     : null;
 
   // Never take over a combatant while an owning player is actively connected —
@@ -278,7 +320,7 @@ export async function maybeAutomateTurn(combat, source) {
     // to dead-end the fight silently. With auto-cycle on, advance past it; the
     // consecutive-skip cap keeps an all-dead tracker from spinning forever.
     debug(`${actor.name} is incapacitated/dead; skipping their turn.`);
-    if ( getSetting(SETTINGS.AUTOCYCLE) && combat.started && !game.paused ) {
+    if ( getSetting(SETTINGS.AUTOCYCLE) && getSetting(SETTINGS.ENABLE) && combat.started && !game.paused ) {
       if ( _autoSkips < MAX_AUTO_SKIPS ) {
         _autoSkips++;
         await combat.nextTurn();
@@ -315,8 +357,8 @@ export async function maybeAutomateTurn(combat, source) {
     }
     abort = makeTurnAbort();
     turnPromise = isGroup
-      ? runGroupTurn(groupMemberList, combatant, combat, abort)
-      : runTurn(actor, combatant, combat, abort);
+      ? runGroupTurn(groupMemberList, combatant, combat, abort, started)
+      : runTurn(actor, combatant, combat, abort, started);
   } catch (err) {
     _activeTurns.delete(lock);
     throw err;
@@ -356,11 +398,19 @@ export async function maybeAutomateTurn(combat, source) {
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
       compat.whisperGM(`${actor.name}: automated turn finished in ${seconds}s.`);
     }
-    // Optional hands-off mode: advance to the next combatant automatically
+    // Optional hands-off mode: advance to the next combatant automatically.
+    // Re-validate state after TURN_DELAY so pausing/disabling/manual advance during
+    // the delay never skips the next combatant's turn (#43).
+    const canStillAdvance = () => getSetting(SETTINGS.AUTOCYCLE)
+      && getSetting(SETTINGS.ENABLE)
+      && (combat?.started === true)
+      && !game.paused
+      && (combat.round === triggeredRound)
+      && (combat.turn === triggeredTurn);
     if ( await checkCombatEnd(combat) ) return;
-    if ( getSetting(SETTINGS.AUTOCYCLE) && combat?.started && !game.paused ) {
+    if ( canStillAdvance() ) {
       await delay(getSetting(SETTINGS.TURN_DELAY));
-      await combat.nextTurn();
+      if ( canStillAdvance() ) await combat.nextTurn();
     }
   } catch (err) {
     if ( err.message === "TURN_TIMEOUT" ) {
@@ -385,10 +435,16 @@ export async function maybeAutomateTurn(combat, source) {
       });
       // A wedged turn must not pin the combat: under auto-cycle still advance the
       // tracker (2026-10-05 live run: one wedged turn froze the whole fight until a
-      // GM advanced it by hand).
-      if ( getSetting(SETTINGS.AUTOCYCLE) && combat?.started && !game.paused ) {
+      // GM advanced it by hand). Re-check state after TURN_DELAY (#43).
+      const canAdvanceTimeout = () => getSetting(SETTINGS.AUTOCYCLE)
+        && getSetting(SETTINGS.ENABLE)
+        && (combat?.started === true)
+        && !game.paused
+        && (combat.round === triggeredRound)
+        && (combat.turn === triggeredTurn);
+      if ( canAdvanceTimeout() ) {
         await delay(getSetting(SETTINGS.TURN_DELAY));
-        await combat.nextTurn();
+        if ( canAdvanceTimeout() ) await combat.nextTurn();
       }
     } else {
       error(`turn for ${actor.name} failed:`, err);
@@ -420,19 +476,19 @@ export async function maybeAutomateTurn(combat, source) {
  *                             zombie stops at the next step boundary and skips its
  *                             trace row (the tracker already emitted a timedOut row)
  */
-/** Run each actionable member of a group combatant sequentially under one turn (#35). */
-async function runGroupTurn(members, _combatant, combat, abort) {
-  for ( const member of members ) {
+/** Run each actionable member of a group combatant sequentially under one turn (#35, #44). */
+async function runGroupTurn(memberEntries, _combatant, combat, abort, sharedTurnStartedAt = performance.now()) {
+  for ( const entry of memberEntries ) {
     if ( abort?.aborted || game.paused ) break;
-    const memberToken = compat.getTokenDocument(member);
-    if ( !memberToken ) continue;
-    // Pass null instead of spreading the group Combatant (spreading strips
-    // Foundry Document prototype methods); runTurn resolves tokenDocument via actor.
-    await runTurn(member, null, combat, abort);
+    const memberActor = entry?.actor;
+    const memberToken = entry?.tokenDocument ?? (memberActor ? compat.getTokenDocument(memberActor) : null);
+    if ( !memberActor || !memberToken ) continue;
+    if ( compat.isDead(memberActor) || compat.isIncapacitated(memberActor) ) continue;
+    await runTurn(memberActor, {token: memberToken, combat}, combat, abort, sharedTurnStartedAt);
   }
 }
 
-async function runTurn(actor, combatant, combat = game.combat, abort = null) {
+async function runTurn(actor, combatant, combat = game.combat, abort = null, sharedTurnStartedAt = null) {
   const tokenDocument = combatant?.token ?? compat.getTokenDocument(actor) ?? null;
   if ( !tokenDocument ) {
     ui.notifications.warn(game.i18n.format("NOTIFY.NoToken", {name: actor.name}));
@@ -466,7 +522,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
   // the remaining turn timeout — end the turn cleanly instead of racing TURN_TIMEOUT
   // and abandoning a zombie (a flee turn could exceed the timeout on pacing alone).
   const timeoutMs = msSetting(SETTINGS.TURN_TIMEOUT);
-  const turnStartedAt = performance.now();
+  const turnStartedAt = sharedTurnStartedAt ?? performance.now();
   const turnDelayMs = msSetting(SETTINGS.TURN_DELAY);
   const pacedStepMs = STEP_SETTLE_MS + STEP_WALK_PACE_MS + turnDelayMs; // move/flee steps
   const plainStepMs = turnDelayMs; // attack/filler steps only trail the turn delay
@@ -525,6 +581,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         if ( escape && !rejected.has("escape") && compat.isAffordable(escape, actor)
           && compat.canActorUseAction(actor, "escape") ) {
           const outcome = await executePlan(actor, {type: "filler", actionId: "escape"}, {tokenDocument});
+          if ( abort?.aborted ) break;
           if ( outcome?.rejected ) rejected.add("escape");
           else actionsTaken++;
         }
@@ -546,6 +603,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
           && compat.nearLevelTransition(tokenDocument, plan.transition) ) {
           announce(tokenDocument, "Taking the stairs!");
           const changed = await compat.changeLevel(tokenDocument, plan.transition.destinationLevelId);
+          if ( abort?.aborted ) break;
           debug(`level transition → ${plan.transition.destinationLevelId}: ${changed ? "changed" : "failed"}`);
           if ( changed ) {
             actionsTaken++;
@@ -554,6 +612,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
           }
         }
         const result = await moveTowards(snap, plan, budgetFeet);
+        if ( abort?.aborted ) break;
         // movement.js reports elevation change separately (planar `feet` stays planar);
         // read defensively so an older return shape still works
         verticalMoved += Number(result?.verticalFt ?? 0);
@@ -590,6 +649,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
     } else if ( plan.type === "filler" ) {
       announce(tokenDocument, plan.label ?? "Defending!");
       const outcome = await executePlan(actor, plan, {tokenDocument});
+      if ( abort?.aborted ) break;
       actionsTaken++;
       if ( outcome?.rejected ) {
         rejected.add(plan.actionId);
@@ -618,6 +678,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
       }
       announce(tokenDocument, plan.target ? `${plan.label ?? plan.actionId} → ${plan.target.actor.name}!` : (plan.label ?? plan.actionId));
       const outcome = await executePlan(actor, plan, {tokenDocument});
+      if ( abort?.aborted ) break;
       if ( outcome?.heldForConfirm ) break; // lethal blow held for the GM — end the turn here
       if ( outcome?.rejected ) {
         rejected.add(plan.actionId);
@@ -629,6 +690,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
       if ( ((tokenDocument.hidden === true) || (combatant?.hidden === true))
         && (plan.target || !compat.isConcealed(actor)) ) {
         await compat.revealToken(tokenDocument, combatant);
+        if ( abort?.aborted ) break;
       }
       // A self-buff counts as spent only once it actually went through
       if ( plan.actionId.startsWith("spell.") ) memory?.buffsUsed?.add(`${compat.actorKey(actor)}:${plan.actionId}`);
@@ -711,6 +773,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null) {
         break; // never loop on an action that does not consume resources
       }
     }
+    if ( abort?.aborted ) break;
     await delay(getSetting(SETTINGS.TURN_DELAY));
   }
 

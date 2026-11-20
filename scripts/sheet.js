@@ -21,7 +21,7 @@ import {ARCHETYPES, inferenceLine} from "./archetypes.js";
 import {log} from "./logger.js";
 
 const TAB_ID = "melting-pot";
-const ACTOR_TYPES = ["adversary", "hero"]; // group actors are not automatable
+const ACTOR_TYPES = ["adversary", "hero", "group"];
 
 export function registerSheetHooks() {
   Hooks.on("renderActorSheetV2", (app, element) => {
@@ -29,50 +29,93 @@ export function registerSheetHooks() {
   });
 }
 
+function syncControls(section, actor) {
+  const autoEl = section.querySelector('[name="auto"]');
+  if ( autoEl ) autoEl.checked = isOptedIn(actor);
+  const archEl = section.querySelector('[name="archetype"]');
+  if ( archEl ) archEl.value = archetypeOverride(actor);
+  const moraleEl = section.querySelector('[name="morale"]');
+  if ( moraleEl ) moraleEl.value = moraleOverride(actor) ?? "";
+  const immuneEl = section.querySelector('[name="moraleImmune"]');
+  if ( immuneEl ) immuneEl.checked = moraleImmune(actor);
+  const aggrEl = section.querySelector('[name="aggression"]');
+  if ( aggrEl ) aggrEl.value = aggressionOverride(actor) ?? "";
+}
+
 async function injectTab(app, element) {
   const actor = app.actor;
   if ( !actor || !game.user.isGM || !app.isEditable ) return;
   if ( !ACTOR_TYPES.includes(actor.type) ) return;
-  if ( element.querySelector(`[data-mp-tab]`) ) return; // already injected
 
   const nav = element.querySelector("nav.sheet-tabs");
   const body = element.querySelector(".sheet-body");
-  if ( !nav || !body ) return;
+  // Crucible 0.11.3 CrucibleGroupActorSheet has no `.sheet-body` (and adversary groups
+  // have no `nav.sheet-tabs`): fall back to appending an inline section into the sheet (#40).
+  const isInlineGroup = (actor.type === "group") && (!nav || !body);
+  if ( !isInlineGroup && (!nav || !body) ) return;
 
-  const override = archetypeOverride(actor);
-  const html = await foundry.applications.handlebars.renderTemplate(
-    "modules/melting-pot/templates/actor-sheet-tab.hbs",
-    {
-      actorId: actor.id,
-      optedIn: isOptedIn(actor),
-      archetype: override,
-      archetypes: Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label})),
-      inferredLine: (override === "auto") ? inferenceLine(actor) : null,
-      morale: moraleOverride(actor) ?? "",
-      moraleImmune: moraleImmune(actor),
-      aggression: aggressionOverride(actor) ?? ""
+  const existingSection = element.querySelector("[data-mp-tab]");
+  const hasLink = isInlineGroup ? true : !!nav.querySelector(`a[data-tab="${TAB_ID}"]`);
+  const hasSection = !!existingSection;
+  if ( hasLink && hasSection ) {
+    syncControls(existingSection, actor);
+    return;
+  }
+
+  let html = null;
+  if ( !hasSection ) {
+    const override = archetypeOverride(actor);
+    html = await foundry.applications.handlebars.renderTemplate(
+      "modules/melting-pot/templates/actor-sheet-tab.hbs",
+      {
+        actorId: actor.id,
+        optedIn: isOptedIn(actor),
+        archetype: override,
+        archetypes: Object.values(ARCHETYPES).map(a => ({id: a.id, label: a.label})),
+        inferredLine: (override === "auto") ? inferenceLine(actor) : null,
+        morale: moraleOverride(actor) ?? "",
+        moraleImmune: moraleImmune(actor),
+        aggression: aggressionOverride(actor) ?? ""
+      });
+  }
+
+  const isActive = app.tabGroups?.sheet === TAB_ID;
+
+  // Re-check after await to prevent duplicate injection under concurrent renders (#40)
+  if ( !isInlineGroup && !nav.querySelector(`a[data-tab="${TAB_ID}"]`) ) {
+    const link = document.createElement("a");
+    link.className = isActive ? `${TAB_ID} active` : TAB_ID;
+    link.dataset.action = "tab";
+    link.dataset.group = "sheet";
+    link.dataset.tab = TAB_ID;
+    link.dataset.tooltip = game.i18n.localize("SHEET.TabLabel");
+    link.innerHTML = `<img class="tab-icon" src="modules/melting-pot/ui/tab-icon.svg" alt="">`;
+    nav.appendChild(link);
+  }
+
+  const targetContainer = isInlineGroup
+    ? (element.querySelector(".window-content") ?? element)
+    : body;
+  if ( (html !== null) && !element.querySelector("[data-mp-tab]") ) {
+    const section = document.createElement("section");
+    section.className = isInlineGroup
+      ? "mp-sheet-tab mp-group-controls"
+      : (isActive ? "tab mp-sheet-tab active" : "tab mp-sheet-tab");
+    if ( !isInlineGroup ) {
+      section.dataset.group = "sheet";
+      section.dataset.tab = TAB_ID;
+    }
+    section.dataset.mpTab = "true";
+    section.innerHTML = html;
+    section.addEventListener("change", (event) => {
+      event.stopPropagation(); // keep Crucible's submitOnChange away from our fields
+      onControlChange(event, actor).catch(err =>
+        console.warn("[melting-pot] sheet configuration save failed:", err));
     });
-
-  const link = document.createElement("a");
-  link.className = TAB_ID;
-  link.dataset.action = "tab";
-  link.dataset.group = "sheet";
-  link.dataset.tab = TAB_ID;
-  link.dataset.tooltip = game.i18n.localize("SHEET.TabLabel");
-  link.innerHTML = `<img class="tab-icon" src="modules/melting-pot/ui/tab-icon.svg" alt="">`;
-  nav.appendChild(link);
-
-  const section = document.createElement("section");
-  section.className = `tab mp-sheet-tab`;
-  section.dataset.group = "sheet";
-  section.dataset.tab = TAB_ID;
-  section.dataset.mpTab = "true";
-  section.innerHTML = html;
-  section.addEventListener("change", (event) => {
-    event.stopPropagation(); // keep Crucible's submitOnChange away from our fields
-    onControlChange(event, actor);
-  });
-  body.appendChild(section);
+    targetContainer.appendChild(section);
+  } else if ( existingSection ) {
+    syncControls(existingSection, actor);
+  }
 }
 
 /** Persist the changed tab control through the same config setters the panel uses.

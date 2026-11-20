@@ -512,6 +512,66 @@ export function groupMembers(actor) {
   return ids.map(id => game.actors.get(id)).filter(Boolean);
 }
 
+/**
+ * Resolve a group actor's members to concrete scene `{actor, tokenDocument}` pairs (#44).
+ * For unlinked tokens, each token on the scene yields its own synthetic `doc.actor`
+ * instead of reusing the shared base world Actor.
+ */
+export function groupMemberEntries(groupActor, {combat = null} = {}) {
+  const members = groupMembers(groupActor);
+  if ( !members ) return null;
+  // Track declared per-actor quantities from Crucible's `system.members` so we don't
+  // sweep unrelated tokens of the same prototype actor elsewhere on the scene (#44).
+  const quotas = new Map();
+  for ( const m of groupActor?.system?.members ?? [] ) {
+    if ( !m?.actorId ) continue;
+    const qty = Number(m.quantity);
+    if ( Number.isFinite(qty) && (qty > 0) ) {
+      quotas.set(m.actorId, (quotas.get(m.actorId) ?? 0) + qty);
+    }
+  }
+  const counts = new Map();
+  const memberIdSet = new Set(members.map(m => m.id).filter(Boolean));
+  const memberSet = new Set(members);
+  const entries = [];
+  const seenTokens = new Set();
+  const matchedMemberIds = new Set();
+
+  const sceneTokens = combat?.scene?.tokens;
+  const tokenPool = (sceneTokens && ((sceneTokens.size ?? sceneTokens.length ?? 0) > 0))
+    ? [...sceneTokens]
+    : (canvas?.tokens?.placeables ?? []);
+
+  for ( const item of tokenPool ) {
+    const doc = item?.document ?? item;
+    const tokActor = doc?.actor;
+    if ( !doc || !tokActor ) continue;
+    const baseId = doc.actorId ?? tokActor.id;
+    if ( !memberSet.has(tokActor) && !memberIdSet.has(baseId) ) continue;
+    if ( baseId && quotas.has(baseId) && ((counts.get(baseId) ?? 0) >= quotas.get(baseId)) ) continue;
+    const key = doc.id ?? actorKey(tokActor);
+    if ( seenTokens.has(key) ) continue;
+    seenTokens.add(key);
+    if ( baseId ) {
+      matchedMemberIds.add(baseId);
+      counts.set(baseId, (counts.get(baseId) ?? 0) + 1);
+    }
+    entries.push({actor: tokActor, tokenDocument: doc});
+  }
+
+  for ( const m of members ) {
+    if ( m.id && matchedMemberIds.has(m.id) ) continue;
+    const doc = getTokenDocument(m);
+    if ( !doc ) continue;
+    const resolvedActor = doc.actor ?? m;
+    const key = doc.id ?? actorKey(resolvedActor);
+    if ( seenTokens.has(key) ) continue;
+    seenTokens.add(key);
+    entries.push({actor: resolvedActor, tokenDocument: doc});
+  }
+  return entries;
+}
+
 /* -------------------------------------------- */
 /*  Actions                                     */
 /* -------------------------------------------- */
