@@ -25,14 +25,16 @@ export function focusName(combat) {
   const focus = getFocus(combat);
   if ( !focus ) return null;
   return combat?.combatants?.find?.(c => (c.tokenId === focus.tokenId))?.name
-    ?? canvas.tokens.get(focus.tokenId)?.name
+    ?? canvas?.tokens?.get?.(focus.tokenId)?.name
     ?? "?";
 }
 
 export async function setFocus(combat, tokenId) {
   if ( !combat || !tokenId ) return;
   await combat.setFlag("melting-pot", FLAG, tokenId);
-  const name = combat.combatants.find(c => c.tokenId === tokenId)?.name ?? canvas.tokens.get(tokenId)?.name ?? tokenId;
+  const name = combat.combatants?.find?.(c => c.tokenId === tokenId)?.name
+    ?? canvas?.tokens?.get?.(tokenId)?.name
+    ?? tokenId;
   debug("focus: GM designated", name);
 }
 

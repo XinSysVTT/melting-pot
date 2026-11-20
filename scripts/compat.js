@@ -1106,11 +1106,20 @@ function segmentsIntersect(a, b, c, d) {
   return (ccw(a, c, d) !== ccw(b, c, d)) && (ccw(a, b, c) !== ccw(a, b, d));
 }
 
+function wallMatchesLevel(wallDoc, level) {
+  if ( level == null ) return true;
+  const levels = wallDoc?.levels;
+  const count = levels?.size ?? levels?.length ?? 0;
+  if ( count === 0 ) return true;
+  return (levels?.has?.(level) === true) || (Array.isArray(levels) && levels.includes(level));
+}
+
 /**
- * Find ALL closed, unlocked standard doors intersecting (pointA, pointB) (#34).
- * Secret doors (door === 2) and locked doors (ds === 2) are never passable.
+ * Find ALL closed, unlocked standard doors intersecting (pointA, pointB) on the
+ * given scene level (#34, #45). Secret doors (door === 2) and locked doors
+ * (ds === 2) are never passable.
  */
-export function closedUnlockedDoorsBetween(pointA, pointB) {
+export function closedUnlockedDoorsBetween(pointA, pointB, level = null) {
   if ( !pointA || !pointB ) return [];
   const walls = canvas?.walls?.placeables ?? canvas?.scene?.walls ?? [];
   const DOOR = globalThis.CONST?.WALL_DOOR_TYPES?.DOOR ?? 1;
@@ -1119,6 +1128,7 @@ export function closedUnlockedDoorsBetween(pointA, pointB) {
   for ( const w of walls ) {
     const doc = w?.document ?? w;
     if ( !doc || (doc.door !== DOOR) || (doc.ds !== CLOSED) ) continue;
+    if ( !wallMatchesLevel(doc, level) ) continue;
     const coords = doc.c;
     if ( !Array.isArray(coords) || (coords.length < 4) ) continue;
     if ( segmentsIntersect(pointA, pointB, {x: coords[0], y: coords[1]}, {x: coords[2], y: coords[3]}) ) {
@@ -1130,10 +1140,11 @@ export function closedUnlockedDoorsBetween(pointA, pointB) {
 
 /**
  * Does any movement-blocking wall OTHER than an open or closed-unlocked standard
- * door intersect (pointA, pointB)? Prevents door-aware pathing from clearing a
- * multi-cell segment that crosses both an unlocked door and a solid/locked wall (#34).
+ * door intersect (pointA, pointB) on the given scene level? Prevents door-aware
+ * pathing from clearing a multi-cell segment that crosses both an unlocked door
+ * and a solid/locked wall (#34, #45).
  */
-export function hasBlockingNonDoorWallBetween(pointA, pointB) {
+export function hasBlockingNonDoorWallBetween(pointA, pointB, level = null) {
   if ( !pointA || !pointB ) return false;
   const walls = canvas?.walls?.placeables ?? canvas?.scene?.walls ?? [];
   const DOOR = globalThis.CONST?.WALL_DOOR_TYPES?.DOOR ?? 1;
@@ -1143,6 +1154,7 @@ export function hasBlockingNonDoorWallBetween(pointA, pointB) {
   for ( const w of walls ) {
     const doc = w?.document ?? w;
     if ( !doc || (doc.move === MOVE_NONE) ) continue;
+    if ( !wallMatchesLevel(doc, level) ) continue;
     const isPassableDoor = (doc.door === DOOR) && ((doc.ds === CLOSED) || (doc.ds === OPEN));
     if ( isPassableDoor ) continue;
     const coords = doc.c;
@@ -1155,8 +1167,8 @@ export function hasBlockingNonDoorWallBetween(pointA, pointB) {
 }
 
 /** Single-door convenience wrapper (kept for callers expecting one doc or null). */
-export function closedUnlockedDoorBetween(pointA, pointB) {
-  return closedUnlockedDoorsBetween(pointA, pointB)[0] ?? null;
+export function closedUnlockedDoorBetween(pointA, pointB, level = null) {
+  return closedUnlockedDoorsBetween(pointA, pointB, level)[0] ?? null;
 }
 
 /** Open a closed door document (#34). */
@@ -1183,12 +1195,7 @@ export async function changeTokenElevation(tokenDocument, elevation) {
   if ( !tokenDocument || !Number.isFinite(elevation) ) return false;
   const reachable = resolveReachableElevation(tokenDocument, tokenDocument.x ?? 0, tokenDocument.y ?? 0, elevation);
   if ( !reachable ) return false; // creature cannot reach this elevation from here
-  try {
-    await tokenDocument.move({ elevation: reachable.elevation, action: reachable.action }, { animate: false });
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return moveWithWatchdog(tokenDocument, { elevation: reachable.elevation, action: reachable.action }, { animate: false });
 }
 
 /**

@@ -394,10 +394,6 @@ export async function maybeAutomateTurn(combat, source, {force = false} = {}) {
     } else {
       await turnPromise;
     }
-    if ( getSetting(SETTINGS.ANNOUNCE) ) {
-      const seconds = ((performance.now() - started) / 1000).toFixed(1);
-      compat.whisperGM(`${actor.name}: automated turn finished in ${seconds}s.`);
-    }
     // Optional hands-off mode: advance to the next combatant automatically.
     // Re-validate state after TURN_DELAY so pausing/disabling/manual advance during
     // the delay never skips the next combatant's turn (#43).
@@ -551,7 +547,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null, sha
     // The turn's own store is passed explicitly: re-deriving it from the
     // game.combat global here would reset the whole memory mid-round-transition
     // and write persistence into a throwaway store.
-    if ( plan.target && (plan.reason !== "withdraw") ) {
+    if ( plan.target && (plan.reason !== "withdraw") && !plan.isHeal ) {
       memoryApi.recordPlanTarget(actor, plan, memory);
     }
 
@@ -615,8 +611,10 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null, sha
         if ( abort?.aborted ) break;
         // movement.js reports elevation change separately (planar `feet` stays planar);
         // read defensively so an older return shape still works
-        verticalMoved += Number(result?.verticalFt ?? 0);
-        if ( result.moved <= 0 ) {
+        const stepVerticalFt = Number(result?.verticalFt ?? 0);
+        const absVertical = Number.isFinite(stepVerticalFt) ? Math.abs(stepVerticalFt) : 0;
+        verticalMoved += Number.isFinite(stepVerticalFt) ? stepVerticalFt : 0;
+        if ( (result.moved <= 0) && !(absVertical > 0) ) {
           debug(`movement produced no progress (${result.reason}); ending move phase.`);
           budgetFeet = 0; // stop proposing moves this turn, but attacks may still fire
           // Cornered rat (#9): a rout with nowhere to run turns and fights
@@ -626,8 +624,14 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null, sha
             announce(tokenDocument, "Cornered!");
           }
         } else {
-          feetMoved += result.moved;
-          budgetFeet -= result.moved;
+          if ( result.moved > 0 ) {
+            feetMoved += result.moved;
+            budgetFeet -= result.moved;
+          } else if ( absVertical > 0 ) {
+            // Vertical-only progress still consumes movement budget so a clamped
+            // climber/flyer cannot loop up to ACTION_CAP (#45)
+            budgetFeet -= Math.max(1, Math.round(absVertical));
+          }
           actionsTaken++;
           // A token hidden only by GM placement / False Appearance (no active
           // invisible/sneak/subtle-hide effect) reveals itself as soon as it moves
@@ -669,7 +673,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null, sha
       break; // filler ends the turn by definition
     } else {
       const before = compat.actionPoints(actor).value;
-      if ( plan.target ) {
+      if ( plan.target && !plan.isHeal ) {
         const selfKey = compat.actorKey(actor);
         const targetKey = compat.actorKey(plan.target.actor);
         recordTargetChoice(memory, selfKey, targetKey);
@@ -702,7 +706,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null, sha
       // restraint-only (always refused here), and the AI's physical
       // TokenDocument#move never provokes reactive strikes anyway (0.18.2). The
       // fade is charged against the movement budget actually left this turn.
-      if ( (b0?.profile?.id === "skirmisher") && plan.target && (budgetFeet > 0) ) {
+      if ( (b0?.profile?.id === "skirmisher") && plan.target && !plan.isHeal && !plan.isSummon && (budgetFeet > 0) ) {
         const targetToken = plan.target.tokenDocument ?? compat.getToken(plan.target.actor);
         const targetDoc = targetToken?.document ?? targetToken;
         // Crucible engagement is 1 grid unit edge-to-edge, NOT movement.engagement (#18)
@@ -803,7 +807,7 @@ async function runTurn(actor, combatant, combat = game.combat, abort = null, sha
   // Focus bookkeeping: a designated target that went down releases the focus
   const focus = getFocus(combat);
   if ( focus ) {
-    const focusActor = canvas.tokens.get(focus.tokenId)?.actor;
+    const focusActor = canvas?.tokens?.get?.(focus.tokenId)?.actor;
     if ( focusActor && (compat.isDead(focusActor) || compat.isIncapacitated(focusActor)) ) {
       await clearFocus(combat);
       compat.whisperGM(game.i18n.format("NOTIFY.FocusCleared", {name: focusActor.name}));

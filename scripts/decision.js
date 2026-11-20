@@ -506,8 +506,10 @@ function pursuitPlan(b, focusTokenId) {
     return null;
   }
 
-  // Otherwise close on the remembered cell — wavering and exposed combatants hold ground
-  if ( (b.morale?.disposition === DISPOSITIONS.WAVERING) || b.exposed || (b.budgetFeet <= 0) ) return null;
+  // Otherwise close on the remembered cell — routing, wavering, and exposed combatants hold ground (#46)
+  if ( (b.morale?.disposition === DISPOSITIONS.WAVERING)
+    || (b.morale?.disposition === DISPOSITIONS.ROUTING)
+    || b.exposed || (b.budgetFeet <= 0) ) return null;
   return {
     type: "move",
     target: {actor: chosen.entry.actor, tokenDocument: chosen.entry.tokenDocument},
@@ -614,7 +616,8 @@ function selectAttack(b, target, {meleeOnly = false} = {}) {
   // comparing that against a 2 ft reach made melee permanently out of range. Subtract
   // both footprints' radii.
   const reach = compat.edgeDistanceFeet(target.distanceFeet, target.tokenDocument, b.snap.self);
-  const targetRange = Number.isFinite(reach) ? reach : target.distanceFeet;
+  // Clamp negative overlap distance to 0 so Math.hypot doesn't turn -12.5 into +12.5 ft (#46)
+  const targetRange = Number.isFinite(reach) ? Math.max(reach, 0) : target.distanceFeet;
   // Verticality: melee cannot cross levels at all; every attack measures in 3D,
   // so the vertical delta counts against reach — a target 50 ft overhead is out
   // of melee reach even on the same level id.
@@ -770,32 +773,33 @@ function supportPlan(b) {
   const healSpells = b.spells.filter(s =>
     (compat.spellKind(s) === "heal") && !b.rejected.has(s.id) && compat.isAffordable(s, b.actor));
   if ( healSpells.length ) {
-    const heal = healSpells.sort((a, b2) => (b2.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0))[0];
-    // Only allies the heal can actually reach: an out-of-range pick is rejected
-    // by the system and burns the heal for the rest of the turn, leaving a
-    // reachable second ally unhealed. Self is always reachable.
-    const reach = healReachFeet(heal);
-    const inReach = (a) => {
-      if ( a.actor === b.actor ) return true;
-      const edge = compat.edgeDistanceFeet(a.distanceFeet, a.tokenDocument, b.snap.self);
-      const d = Number.isFinite(edge) ? Math.max(edge, 0) : a.distanceFeet;
-      return d <= reach;
-    };
-    const wounded = [
+    const sortedHeals = [...healSpells].sort((a, b2) => (b2.usage?.hasDice ? 1 : 0) - (a.usage?.hasDice ? 1 : 0));
+    const candidates = [
       ...b.allies,
       ...(b.selfHealthPct < TUNING.support.healThreshold
-        ? [{actor: b.actor, healthPct: b.selfHealthPct, tokenDocument: b.snap.self, distanceFeet: 0}]
+        ? [{actor: b.actor, healthPct: b.selfHealthPct, tokenDocument: b.snap.self, distanceFeet: 0, sameLevel: true, sightBlocked: false, verticalDeltaFt: 0}]
         : [])
-    ].filter(a => (a.healthPct < TUNING.support.healThreshold) && !a.incapacitated && inReach(a))
-     .sort((a, b2) => a.healthPct - b2.healthPct)[0];
-    if ( wounded ) {
-      debug("decision: support heal →", wounded.actor?.name ?? "self", `(${Math.round(wounded.healthPct * 100)}%)`);
-      // Urgency scales the heal's score: a scratch heal ranks just above
-      // buffing, a near-dead ally outranks even a kill shot (#12)
-      const T = TUNING.support.healThreshold;
-      const urgency = Math.min(Math.max((T - wounded.healthPct) / T, 0), 1);
-      return {id: "heal", score: TUNING.behavior.heal + (TUNING.behavior.healUrgency * urgency),
-        plan: {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded, isHeal: true}};
+    ].filter(a => (a.healthPct < TUNING.support.healThreshold) && !a.incapacitated)
+     .sort((a, b2) => a.healthPct - b2.healthPct);
+    // Try every affordable heal spell in order (don't stop at a self/touch heal when a ranged heal exists, #46)
+    for ( const heal of sortedHeals ) {
+      const reach = healReachFeet(heal);
+      const inReach = (a) => {
+        if ( a.actor === b.actor ) return true;
+        if ( a.sightBlocked === true ) return false;
+        if ( a.sameLevel === false ) return false;
+        const edge = compat.edgeDistanceFeet(a.distanceFeet, a.tokenDocument, b.snap.self);
+        const d = Number.isFinite(edge) ? Math.max(edge, 0) : a.distanceFeet;
+        return Math.hypot(d, Math.abs(a.verticalDeltaFt ?? 0)) <= reach;
+      };
+      const wounded = candidates.find(inReach);
+      if ( wounded ) {
+        debug("decision: support heal →", wounded.actor?.name ?? "self", `(${Math.round(wounded.healthPct * 100)}%)`);
+        const T = TUNING.support.healThreshold;
+        const urgency = Math.min(Math.max((T - wounded.healthPct) / T, 0), 1);
+        return {id: "heal", score: TUNING.behavior.heal + (TUNING.behavior.healUrgency * urgency),
+          plan: {type: "attack", actionId: heal.id, label: heal.name ?? heal.id, target: wounded, isHeal: true}};
+      }
     }
   }
 
@@ -806,7 +810,7 @@ function supportPlan(b) {
     return !b.rejected.has(s.id) && compat.isAffordable(s, b.actor);
   });
   if ( buffSpells.length ) {
-    const engaged = b.snap.enemies.some(e => e.distanceFeet <= (compat.gridInfo().distance * TUNING.support.buffEngagedRadiusCells));
+    const engaged = b.enemies.some(e => e.distanceFeet <= (compat.gridInfo().distance * TUNING.support.buffEngagedRadiusCells));
     const hurt = b.selfHealthPct < TUNING.support.buffHurtThreshold;
     if ( engaged || hurt ) {
       const buff = buffSpells[0];

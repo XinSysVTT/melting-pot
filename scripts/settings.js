@@ -79,7 +79,7 @@ export function registerSettings() {
     name: "Morale & Retreats",
     hint: "Combatants lose nerve when wounded, when allies die, or when outnumbered. Wavering combatants hold ground; routing ones drop everything and flee.",
     scope: "world",
-    config: false, // toggled from the control panel
+    config: true,
     type: Boolean,
     default: true
   });
@@ -88,7 +88,7 @@ export function registerSettings() {
     name: "Actions Per Turn",
     hint: "Safety cap on how many steps the AI may take in a single turn.",
     scope: "world",
-    config: false, // exposed through the control panel
+    config: true,
     type: Number,
     default: 10,
     range: {min: 1, max: 20, step: 1}
@@ -132,7 +132,7 @@ export function registerSettings() {
     name: "Combat Dialogue",
     hint: "Opted-in combatants occasionally shout short combat lines as speech bubbles.",
     scope: "world",
-    config: false,
+    config: true,
     type: Boolean,
     default: true
   });
@@ -141,7 +141,7 @@ export function registerSettings() {
     name: "Dialogue Frequency",
     hint: "Master frequency (%) scaling how often eligible moments produce a line — 100 keeps each context's own chance, lower values make everyone quieter.",
     scope: "world",
-    config: false,
+    config: true,
     type: Number,
     default: 100,
     range: {min: 0, max: 100, step: 5}
@@ -170,7 +170,7 @@ export function registerSettings() {
     name: "Summon Spells",
     hint: "Opted-in combatants cast their summon-classified spells; the system's own summoning workflow spawns and enrolls the creatures.",
     scope: "world",
-    config: false, // exposed through the control panel
+    config: true,
     type: Boolean,
     default: true
   });
@@ -189,7 +189,7 @@ export function registerSettings() {
     name: "Post-Combat Debrief",
     hint: "Whisper the GM a summary (damage MVP, downs, rounds) when a combat ends.",
     scope: "world",
-    config: false,
+    config: true,
     type: Boolean,
     default: true
   });
@@ -221,7 +221,7 @@ export function registerSettings() {
     name: "SETTINGS.DefaultArchetypeName",
     hint: "SETTINGS.DefaultArchetypeHint",
     scope: "world",
-    config: false, // exposed through the control panel instead of the core settings sheet
+    config: true,
     type: String,
     choices: {
       auto: "SETTINGS.ARCHETYPE.auto",

@@ -39,13 +39,17 @@ export function varietyFor(actor) {
  */
 export function chooseVaried(scored, variety = 0, rng = Math.random) {
   if ( !scored?.length ) return null;
-  let best = scored[0];
-  for ( const s of scored ) if ( s.score > best.score ) best = s;
+  const finite = scored.filter(s => Number.isFinite(s.score));
+  if ( !finite.length ) return scored[0].item;
+  let best = finite[0];
+  for ( const s of finite ) if ( s.score > best.score ) best = s;
   const temperature = TUNING.variety.maxTemperature * variety;
   if ( !(temperature > 0) ) return best.item;
-  const pool = scored.filter(s => Number.isFinite(s.score) && (s.score >= best.score - TUNING.variety.marginScore));
+  const pool = finite.filter(s => s.score >= best.score - TUNING.variety.marginScore);
+  if ( !pool.length ) return best.item;
   const weights = pool.map(s => Math.exp((s.score - best.score) / temperature));
   const total = weights.reduce((a, w) => a + w, 0);
+  if ( !(total > 0) ) return best.item;
   let r = rng() * total;
   for ( let i = 0; i < pool.length; i++ ) {
     r -= weights[i];

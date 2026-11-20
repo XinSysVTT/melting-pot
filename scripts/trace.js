@@ -32,7 +32,8 @@ let rows = [];
  */
 export function recordTurn(row) {
   rows.push({timestamp: new Date().toISOString(), ...row});
-  if ( rows.length > ringMax() ) rows.shift();
+  const max = ringMax();
+  while ( rows.length > max ) rows.shift();
 }
 
 /** The most recent n turn rows. */
@@ -62,7 +63,7 @@ export function download() {
   anchor.href = url;
   anchor.download = `melting-pot-trace-${Date.now()}.jsonl`;
   anchor.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   return rows.length;
 }
 

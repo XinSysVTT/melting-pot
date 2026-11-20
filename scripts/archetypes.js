@@ -186,7 +186,7 @@ export function inferArchetypeDetailed(actor, spells = null) {
     if ( talentRole && (talentRole === id) ) reasons.push({key: "PANEL.Infer.Talent", name: matchedTalent, text: `talent: ${matchedTalent}`});
     if ( taxRole && !archRole && (taxRole === id) ) reasons.push({key: "PANEL.Infer.Taxonomy", name: taxLabel, text: `taxonomy: ${taxLabel}`});
   } else {
-    id = "brute";
+    id = worldDefault();
     confidence = meleeWeapons > 0 ? 0.9 : 0.5;
     reasons.push(meleeWeapons > 0
       ? {key: "PANEL.Infer.MeleeOnly", n: meleeWeapons, text: "melee-only loadout"}

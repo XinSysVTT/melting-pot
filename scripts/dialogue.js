@@ -41,7 +41,8 @@ export function say(tokenDocument, context, roll = 1.0) {
     const placeable = tokenDocument?.object ?? tokenDocument;
     if ( !placeable || !canvas.hud?.bubbles?.say ) return;
     const line = lines[Math.floor(Math.random() * lines.length)];
-    canvas.hud.bubbles.say(placeable, line, {pan: false});
+    Promise.resolve(canvas.hud.bubbles.say(placeable, line, {pan: false}))
+      .catch(err => debug("dialogue failed:", err));
     saidThisTurn.add(tokenDocument.id);
     debug(`dialogue: ${tokenDocument.name} — "${line}"`);
   } catch (err) {
@@ -58,7 +59,8 @@ export function announce(tokenDocument, text) {
     if ( !getSetting(SETTINGS.INTENT) || !text ) return;
     const placeable = tokenDocument?.object ?? tokenDocument;
     if ( !placeable || !canvas.hud?.bubbles?.say ) return;
-    canvas.hud.bubbles.say(placeable, text, {pan: false});
+    Promise.resolve(canvas.hud.bubbles.say(placeable, text, {pan: false}))
+      .catch(err => debug("intent bubble failed:", err));
     debug(`intent: ${tokenDocument.name} — "${text}"`);
   } catch (err) {
     debug("intent bubble failed:", err);

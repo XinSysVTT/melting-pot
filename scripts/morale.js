@@ -58,7 +58,10 @@ export function stateFor(actor, combat = null) {
   if ( combatRef?.started !== true ) return null;
   const stored = actor.getFlag(MODULE_ID, "moraleState");
   const valid = stored && (stored.combatId === combatRef.id);
-  if ( !valid ) return {level: startingMorale(actor), disposition: DISPOSITIONS.STEADY};
+  if ( !valid ) {
+    const start = startingMorale(actor);
+    return {level: start, disposition: dispositionFor(start)};
+  }
   return {level: stored.level, disposition: stored.disposition ?? dispositionFor(stored.level)};
 }
 
@@ -75,7 +78,7 @@ function dispositionFor(level) {
 function transitionDisposition(previous, level) {
   switch ( previous ) {
     case DISPOSITIONS.ROUTING:
-      if ( level > TUNING.morale.waverAt ) return DISPOSITIONS.STEADY;
+      if ( level > TUNING.morale.rallyWaverAt ) return DISPOSITIONS.STEADY;
       if ( level >= TUNING.morale.rallyAt ) return DISPOSITIONS.WAVERING;
       return DISPOSITIONS.ROUTING;
     case DISPOSITIONS.WAVERING:
@@ -231,7 +234,7 @@ async function _perRoundAdjustments(combat) {
   for ( const combatant of combat.combatants ) {
     const actor = combatant.actor;
     if ( !actor || !isOptedInListener(actor) || compat.isDead(actor) ) continue;
-    const key = `${compat.actorKey(actor)}:${combat.round}`;
+    const key = `${combat.id ?? ""}:${compat.actorKey(actor)}:${combat.round}`;
     if ( lastRoundApplied.get(`${key}:adj`) === combat.round ) continue;
     lastRoundApplied.set(`${key}:adj`, combat.round);
 
@@ -244,7 +247,8 @@ async function _perRoundAdjustments(combat) {
     for ( const placeable of canvas.tokens?.placeables ?? [] ) {
       const doc = placeable.document ?? placeable;
       const other = doc.actor;
-      if ( !other || (other === actor) ) continue;
+      if ( !other || (other === actor) || (doc.hidden === true) ) continue;
+      if ( (doc.level != null) && (token.level != null) && (doc.level !== token.level) ) continue;
       // The fallen neither threaten nor reassure: corpses and the incapacitated
       // used to count toward local odds, so a lone survivor beside three dead
       // foes read as outnumbered

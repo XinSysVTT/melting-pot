@@ -216,10 +216,17 @@ export function coverCell(selfCell, threatDoc, selfDoc, budgetFeet, avoid = null
   const maxR = Math.min(Math.floor(budgetFeet / Math.max(g.distance, 0.5)), 4);
   if ( maxR < 1 ) return null;
   const selfCenter = cellCenter(selfCell, g.size);
+  const selfLevel = selfDoc?.level ?? null;
   const candidates = ringAround(selfCell, maxR)
+    .filter(c => {
+      const cc = cellCenter(c, g.size);
+      return (Math.hypot(cc.x - selfCenter.x, cc.y - selfCenter.y) / g.size) * g.distance <= budgetFeet + 0.01;
+    })
     .filter(c => !isOccupied(c, selfDoc, []))
     .filter(c => !(avoid && avoid(c)))
     .filter(c => !wallBetween(selfDoc, selfCell, c, g.size))
+    // Never step through a closed unlocked door for cover: opening it destroys the cover (#45)
+    .filter(c => compat.closedUnlockedDoorsBetween(selfCenter, cellCenter(c, g.size), selfLevel).length === 0)
     .filter(c => compat.sightBlockedFromPoint(selfDoc, cellCenter(c, g.size), threatDoc) === true)
     .sort((a, b) => {
       const ca = cellCenter(a, g.size); const cb = cellCenter(b, g.size);
@@ -270,12 +277,22 @@ export function standoffCell(selfCell, targetCell, standoffFeet, size, distance,
   const targetCenter = cellCenter(targetCell, size);
   const feetToPx = size / distance;
   const edgeOffset = tokenRadiusCells(targetDoc) * size; // standoff measured from the body edge
-  const standoffPx = (Math.min(standoffFeet, budgetFeet) * feetToPx) + edgeOffset;
+  // Do NOT clamp standoffFeet to budgetFeet (#45): moveTowards clamps the hop to
+  // budgetFeet afterward, whereas clamping standoffPx here shrinks t < 1 and walks
+  // kiting ranged units TOWARD enemies.
+  const standoffPx = (standoffFeet * feetToPx) + edgeOffset;
   const totalPx = Math.hypot(targetCenter.x - selfCenter.x, targetCenter.y - selfCenter.y);
   // Interpolate from the TARGET toward self, uncapped: when self is inside the
   // standoff radius, t > 1 lands BEYOND the current position — the kite-away.
   const t = totalPx > 0 ? standoffPx / totalPx : 0;
-  const point = lerpPoint(targetCenter, selfCenter, t);
+  const rawPoint = lerpPoint(targetCenter, selfCenter, t);
+  const bounds = compat.gridBounds();
+  const point = bounds
+    ? {
+      x: Math.min(Math.max(rawPoint.x, bounds.minX + size), bounds.maxX - size),
+      y: Math.min(Math.max(rawPoint.y, bounds.minY + size), bounds.maxY - size)
+    }
+    : rawPoint;
   const cell = nearestFreeCell(pointToCell(point, size), selfDoc, [targetDoc]);
   if ( !cell || !avoid || !avoid(cell) ) return cell;
   return nearestSafeCell(cell, selfDoc, [targetDoc], avoid) ?? cell;
@@ -459,13 +476,14 @@ export async function moveTowards(snap, plan, budgetFeet) {
       const destination = cellCenter(free, size);
       debug(`movement: de-overlap from (${selfCenter.x},${selfCenter.y}) → cell ${JSON.stringify(free)}`);
       const before = tokenCenter(selfDoc);
-      // Open any unlocked closed doors along the hop segment before moving (#34)
-  for ( const door of compat.closedUnlockedDoorsBetween(before, destination) ) {
+      // Open any unlocked closed doors along the hop segment before moving (#34, #45)
+  for ( const door of compat.closedUnlockedDoorsBetween(before, destination, selfDoc?.level ?? null) ) {
     debug("movement: opening unlocked door along path");
     await compat.openDoor(door);
   }
   await faceTowards(selfDoc, destination);
       await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+      await delay(TUNING.movement.commitSettleMs);
       const after = tokenCenter(selfDoc);
       const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
       await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
@@ -490,13 +508,14 @@ export async function moveTowards(snap, plan, budgetFeet) {
     }
     const destination = cellCenter(free, size);
     const before = tokenCenter(selfDoc);
-    // Open any unlocked closed doors along the hop segment before moving (#34)
-  for ( const door of compat.closedUnlockedDoorsBetween(before, destination) ) {
+    // Open any unlocked closed doors along the hop segment before moving (#34, #45)
+  for ( const door of compat.closedUnlockedDoorsBetween(before, destination, selfDoc?.level ?? null) ) {
     debug("movement: opening unlocked door along path");
     await compat.openDoor(door);
   }
   await faceTowards(selfDoc, destination);
     await compat.moveTokenTo(selfDoc, destination.x, destination.y);
+    await delay(TUNING.movement.commitSettleMs);
     const after = tokenCenter(selfDoc);
     const moved = Math.round(pxToFeet(Math.hypot(after.x - before.x, after.y - before.y), size, distance));
     await delay(Math.min(TUNING.movement.walkPaceMax, TUNING.movement.walkPaceBase));
@@ -599,8 +618,8 @@ export async function moveTowards(snap, plan, budgetFeet) {
   // resolves, so give the doc a settle beat before reading it.
   const before = tokenCenter(selfDoc);
   const elevBefore = Number(selfDoc.elevation ?? 0);
-  // Open any unlocked closed doors along the hop segment before moving (#34)
-  for ( const door of compat.closedUnlockedDoorsBetween(before, destination) ) {
+  // Open any unlocked closed doors along the hop segment before moving (#34, #45)
+  for ( const door of compat.closedUnlockedDoorsBetween(before, destination, selfDoc?.level ?? null) ) {
     debug("movement: opening unlocked door along path");
     await compat.openDoor(door);
   }
@@ -655,9 +674,10 @@ function wallBetween(selfDoc, cellA, cellB, size) {
   const b = cellCenter(cellB, size);
   if ( compat.moveBlocked(selfDoc, a, b) !== true ) return false;
   // Unlocked closed doors are traversable in BFS only when no solid/locked wall
-  // also blocks the same segment (#34)
-  const doors = compat.closedUnlockedDoorsBetween(a, b);
-  return !doors.length || compat.hasBlockingNonDoorWallBetween(a, b);
+  // also blocks the same segment (#34, #45 level-scoped)
+  const level = selfDoc?.level ?? null;
+  const doors = compat.closedUnlockedDoorsBetween(a, b, level);
+  return !doors.length || compat.hasBlockingNonDoorWallBetween(a, b, level);
 }
 
 /**
