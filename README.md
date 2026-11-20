@@ -7,7 +7,7 @@ Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melt
 ![Foundry VTT v14](https://img.shields.io/badge/Foundry%20VTT-14.366%2B%20(14.370)-orange?style=flat-square)
 ![Crucible](https://img.shields.io/badge/System-Crucible%200.10.2--0.11.3-blue?style=flat-square)
 ![Version](https://img.shields.io/badge/Module-v0.19.0-informational?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-338%20passing-brightgreen?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-377%20passing-brightgreen?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)
 
 ---
@@ -15,8 +15,8 @@ Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melt
 ## Highlights
 
 - **Full-turn tactical AI** — Evaluates battlefield snapshots step by step while Action Points remain, re-planning after each action or move.
-- **Auto-inferred archetypes** — Classifies combatants as **Brute**, **Skirmisher**, **Artillery**, or **Guardian** from their equipped weapons and spells (with confidence scores & reasoning), overridable per actor.
-- **Smart pathing & spacing** — Routes around walls, blocking tokens, and persistent AOE/hazard regions via BFS, handles odd- and mixed-width tokens on microgrids, and navigates multi-level scenes, stairs, cliffs, and flight.
+- **Auto-inferred archetypes** — Classifies combatants as **Brute**, **Skirmisher**, **Artillery**, or **Guardian** from Crucible taxonomy/archetype data, adversary talents, and equipped weapons/spells (with confidence scores & reasoning), overridable per actor.
+- **Smart pathing & spacing** — Routes around walls, blocking tokens, and persistent AOE/hazard regions via door-aware BFS (auto-opening unlocked doors), repositions artillery to cover after shooting, handles odd- and mixed-width tokens on microgrids, and navigates multi-level scenes, stairs, cliffs, and flight.
 - **Stealth & perception** — Hunts hidden foes using a 3-round last-known-position memory, shares sightings based on passive Awareness, and reveals non-concealed tokens (`token.hidden` & `combatant.hidden`) when they move or act.
 - **GM-first safety** — Configurable **Lethal-blow guard**, **Combat-end tracking**, **Undo AI block**, **Focus fire**, and **Auto-advance** controls keep you in charge at all times.
 
@@ -37,11 +37,11 @@ Per-combatant settings (**Automate**, **Profile**, **Nerve**, **Aggro**, **Fearl
 
 | Capability | How it works |
 |---|---|
-| **Targeting & Memory** | Scores targets using distance, edge-to-edge reach, wounded-finishing bonuses, flanking, grudges (who damaged whom), target persistence, and ally spread penalties. |
-| **Support & AOE** | Casts heals on wounded allies/self, raises self-buffs when hurt or engaged, and holds region AOE spells until multiple enemies cluster in range. |
-| **Morale** | Tracks nerve per combatant; taking damage, losing allies, or being outnumbered erodes morale. **Wavering** combatants hold ground; **Routing** combatants flee. |
-| **Verticality & Terrain** | Respects line-of-sight walls, 3D attack reach, scene level transitions (stairs/elevators), flying descent, and cliff/climbable surface checks. |
-| **Conditions & Reactions** | Prone combatants stand up before fighting; exposed combatants hold their position instead of charging blindly; triggers reactive strikes on retreating foes. |
+| **Targeting & Memory** | Scores targets using expected-value attack math, AP sequence planning, kill/threat bonuses, distance, edge-to-edge reach, flanking, grudges, target persistence, ally spread penalties, and optional AI variety. |
+| **Support, Summons & AOE** | Casts heals on reachable wounded allies/self, raises self-buffs when hurt or engaged, casts summon spells (when enabled), and holds region AOE spells until enemies cluster cleanly without friendly fire. |
+| **Morale & Withdrawal** | Tracks nerve per combatant; damage, fallen leaders/allies, and living foes erode morale while kills, heals, and nearby leaders steady it. **Wavering** combatants hold ground; pressed units withdraw toward healers or allies; **Routing** combatants flee (or fight back if cornered). |
+| **Verticality & Terrain** | Respects line-of-sight walls, unlocked doors, post-attack cover, 3D attack reach, scene level transitions (stairs/elevators), flying descent, and cliff/climbable surface checks. |
+| **Groups, Conditions & Reactions** | Expands group actors into individual member turns; prone combatants stand up, restrained combatants attempt `escape`, and exposed combatants hold position; triggers reactive strikes and Crucible 0.11.x reactions. |
 
 ---
 
@@ -114,7 +114,7 @@ mp.undoBlock();                  // Restore pre-AI state
 npm test
 ```
 
-Runs the zero-dependency Node test suite (**264 tests across 88 suites**) covering perception, decision logic, targeting, movement/BFS collision, morale, memory, verticality, and combat-end tracking.
+Runs the zero-dependency Node test suite (**377 tests across 131 suites**) covering perception, decision logic, expected-value/AP planning, targeting, movement/BFS collision & doors, morale, memory, verticality, group automation, reactions, Crucible 0.11.3 compatibility, and combat-end tracking.
 
 ---
 
