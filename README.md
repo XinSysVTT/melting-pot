@@ -22,6 +22,15 @@ Opt in *any* combatant — hostile, neutral, or friendly, NPC or PC — and Melt
 
 ---
 
+## Showcase
+
+Real Foundry VTT v14 + Crucible footage captured in the **Ember** campaign (**Helkas**):
+
+- **[GM Panel & Setup](showcase/01-foundry-panel-and-setup.webm)** — Opening **Melting Pot** from Token Controls, auto-inferred archetypes, and opting in combatants.
+- **[Live AI Combat](showcase/02-foundry-live-ai-combat.webm)** — Automated turns running live on the battlemap with movement, intent speech bubbles, Crucible action cards in chat, and Combat Tracker progression.
+
+---
+
 ## Quick Start
 
 1. Open the **Token Controls** toolbar on the left and click the **Melting Pot** (`🤖`) button *(GM only)*.

@@ -10,7 +10,9 @@
   },
   "authors": [
     {
-      "name": "Melting Pot Project"
+      "name": "Xinsys",
+      "url": "https://github.com/XinSysVTT",
+      "discord": "Xinsys"
     }
   ],
   "esmodules": [
@@ -39,6 +41,9 @@
     ]
   },
   "socket": false,
+  "url": "https://github.com/XinSysVTT/melting-pot",
+  "manifest": "https://raw.githubusercontent.com/XinSysVTT/melting-pot/main/module.json",
+  "download": "https://github.com/XinSysVTT/melting-pot/archive/refs/tags/v0.19.0.zip",
   "readme": "README.md",
   "license": "LICENSE",
   "flags": {}
