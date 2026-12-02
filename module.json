@@ -43,7 +43,7 @@
   "socket": false,
   "url": "https://github.com/XinSysVTT/melting-pot",
   "manifest": "https://raw.githubusercontent.com/XinSysVTT/melting-pot/main/module.json",
-  "download": "https://github.com/XinSysVTT/melting-pot/archive/refs/tags/v0.19.0.zip",
+  "download": "https://github.com/XinSysVTT/melting-pot/releases/download/v0.19.0/melting-pot.zip",
   "readme": "README.md",
   "license": "LICENSE",
   "flags": {}
